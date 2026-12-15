@@ -1,0 +1,452 @@
+{
+  "ScriptStatus": {
+    "page": 0,
+    "rect": [
+      426,
+      741,
+      576,
+      761
+    ]
+  },
+  "CharacterName": {
+    "page": 0,
+    "rect": [
+      36,
+      626,
+      276,
+      649
+    ]
+  },
+  "ClassName": {
+    "page": 0,
+    "rect": [
+      288,
+      626,
+      462,
+      649
+    ]
+  },
+  "Level": {
+    "page": 0,
+    "rect": [
+      474,
+      626,
+      576,
+      649
+    ]
+  },
+  "Ancestry": {
+    "page": 0,
+    "rect": [
+      36,
+      580,
+      210,
+      603
+    ]
+  },
+  "Background": {
+    "page": 0,
+    "rect": [
+      222,
+      580,
+      576,
+      603
+    ]
+  },
+  "STR": {
+    "page": 0,
+    "rect": [
+      46,
+      494,
+      106,
+      522
+    ]
+  },
+  "STRMod": {
+    "page": 0,
+    "rect": [
+      46,
+      463,
+      106,
+      485
+    ]
+  },
+  "DEX": {
+    "page": 0,
+    "rect": [
+      138,
+      494,
+      198,
+      522
+    ]
+  },
+  "DEXMod": {
+    "page": 0,
+    "rect": [
+      138,
+      463,
+      198,
+      485
+    ]
+  },
+  "CON": {
+    "page": 0,
+    "rect": [
+      230,
+      494,
+      290,
+      522
+    ]
+  },
+  "CONMod": {
+    "page": 0,
+    "rect": [
+      230,
+      463,
+      290,
+      485
+    ]
+  },
+  "INT": {
+    "page": 0,
+    "rect": [
+      322,
+      494,
+      382,
+      522
+    ]
+  },
+  "INTMod": {
+    "page": 0,
+    "rect": [
+      322,
+      463,
+      382,
+      485
+    ]
+  },
+  "WIS": {
+    "page": 0,
+    "rect": [
+      414,
+      494,
+      474,
+      522
+    ]
+  },
+  "WISMod": {
+    "page": 0,
+    "rect": [
+      414,
+      463,
+      474,
+      485
+    ]
+  },
+  "CHA": {
+    "page": 0,
+    "rect": [
+      506,
+      494,
+      566,
+      522
+    ]
+  },
+  "CHAMod": {
+    "page": 0,
+    "rect": [
+      506,
+      463,
+      566,
+      485
+    ]
+  },
+  "ArmorClass": {
+    "page": 0,
+    "rect": [
+      36,
+      395,
+      116,
+      423
+    ]
+  },
+  "HitPointMax": {
+    "page": 0,
+    "rect": [
+      128,
+      395,
+      208,
+      423
+    ]
+  },
+  "Initiative": {
+    "page": 0,
+    "rect": [
+      220,
+      395,
+      300,
+      423
+    ]
+  },
+  "AttackBonus": {
+    "page": 0,
+    "rect": [
+      312,
+      395,
+      392,
+      423
+    ]
+  },
+  "PassivePerception": {
+    "page": 0,
+    "rect": [
+      404,
+      395,
+      484,
+      423
+    ]
+  },
+  "SpellDC": {
+    "page": 0,
+    "rect": [
+      496,
+      395,
+      576,
+      423
+    ]
+  },
+  "ArmorBase": {
+    "page": 0,
+    "rect": [
+      36,
+      342,
+      136,
+      365
+    ]
+  },
+  "HPBase": {
+    "page": 0,
+    "rect": [
+      150,
+      342,
+      250,
+      365
+    ]
+  },
+  "AttackAbility": {
+    "page": 0,
+    "rect": [
+      264,
+      342,
+      410,
+      365
+    ]
+  },
+  "Shield": {
+    "page": 0,
+    "rect": [
+      432,
+      354,
+      444,
+      366
+    ]
+  },
+  "PerceptionTrained": {
+    "page": 0,
+    "rect": [
+      432,
+      332,
+      444,
+      344
+    ]
+  },
+  "Proficiency": {
+    "page": 0,
+    "rect": [
+      483,
+      305,
+      576,
+      325
+    ]
+  },
+  "FeaturesText": {
+    "page": 0,
+    "rect": [
+      48,
+      128,
+      288,
+      238
+    ]
+  },
+  "FeaturesPlaceholder": {
+    "page": 0,
+    "rect": [
+      48,
+      128,
+      288,
+      238
+    ]
+  },
+  "FeaturesCollapsed": {
+    "page": 0,
+    "rect": [
+      0,
+      0,
+      1,
+      1
+    ]
+  },
+  "NotesText": {
+    "page": 0,
+    "rect": [
+      324,
+      128,
+      564,
+      238
+    ]
+  },
+  "NotesPlaceholder": {
+    "page": 0,
+    "rect": [
+      324,
+      128,
+      564,
+      238
+    ]
+  },
+  "NotesCollapsed": {
+    "page": 0,
+    "rect": [
+      0,
+      0,
+      1,
+      1
+    ]
+  },
+  "CharacterSummary": {
+    "page": 1,
+    "rect": [
+      36,
+      673,
+      576,
+      699
+    ]
+  },
+  "SpellsText": {
+    "page": 1,
+    "rect": [
+      48,
+      398,
+      564,
+      602
+    ]
+  },
+  "SpellsPlaceholder": {
+    "page": 1,
+    "rect": [
+      48,
+      398,
+      564,
+      602
+    ]
+  },
+  "SpellsCollapsed": {
+    "page": 1,
+    "rect": [
+      0,
+      0,
+      1,
+      1
+    ]
+  },
+  "GearText": {
+    "page": 1,
+    "rect": [
+      48,
+      124,
+      564,
+      317
+    ]
+  },
+  "GearPlaceholder": {
+    "page": 1,
+    "rect": [
+      48,
+      124,
+      564,
+      317
+    ]
+  },
+  "GearCollapsed": {
+    "page": 1,
+    "rect": [
+      0,
+      0,
+      1,
+      1
+    ]
+  },
+  "LoadWarrior": {
+    "page": 0,
+    "rect": [
+      36,
+      680,
+      170,
+      704
+    ]
+  },
+  "LoadMage": {
+    "page": 0,
+    "rect": [
+      180,
+      680,
+      314,
+      704
+    ]
+  },
+  "ResetSheet": {
+    "page": 0,
+    "rect": [
+      324,
+      680,
+      438,
+      704
+    ]
+  },
+  "ToggleFeatures": {
+    "page": 0,
+    "rect": [
+      199,
+      251,
+      288,
+      275
+    ]
+  },
+  "ToggleNotes": {
+    "page": 0,
+    "rect": [
+      475,
+      251,
+      564,
+      275
+    ]
+  },
+  "ToggleSpells": {
+    "page": 1,
+    "rect": [
+      475,
+      615,
+      564,
+      639
+    ]
+  },
+  "ToggleGear": {
+    "page": 1,
+    "rect": [
+      475,
+      330,
+      564,
+      354
+    ]
+  }
+}

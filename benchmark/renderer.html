@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><body><canvas id="page"></canvas><script type="module">
+import * as pdfjs from '/node_modules/pdfjs-dist/build/pdf.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc='/node_modules/pdfjs-dist/build/pdf.worker.mjs';
+window.ready=true;
+window.runBenchmark=async function(path,scale,mode){
+ const t=performance.now(); const doc=await pdfjs.getDocument({url:'/pdf/'+path,cMapUrl:'/node_modules/pdfjs-dist/cmaps/',cMapPacked:true,standardFontDataUrl:'/node_modules/pdfjs-dist/standard_fonts/',wasmUrl:'/node_modules/pdfjs-dist/wasm/'}).promise;
+ const open=performance.now()-t; const ot=performance.now();const outline=await doc.getOutline(); const outline_ms=performance.now()-ot;
+ let indices= mode==='full'? Array.from({length:doc.numPages},(_,i)=>i+1):Array.from({length:100},(_,i)=>1+((i*1664525+1013904223)>>>0)%doc.numPages);
+ const times=[]; const canvas=document.querySelector('canvas'); let pixels=0;
+ let maxLag=0;let last=performance.now();const timer=setInterval(()=>{const n=performance.now();maxLag=Math.max(maxLag,n-last-20);last=n},20);
+ for (const [j,i] of indices.entries()) { const s=performance.now(); const page=await doc.getPage(i);const v=page.getViewport({scale});canvas.width=Math.ceil(v.width);canvas.height=Math.ceil(v.height);await page.render({canvasContext:canvas.getContext('2d'),viewport:v}).promise;times.push(performance.now()-s);pixels+=canvas.width*canvas.height;page.cleanup();if(j%100===0)console.log('PROGRESS',j,indices.length); }
+ clearInterval(timer);const sorted=[...times].sort((a,b)=>a-b);const result={engine:'PDF.js',version:pdfjs.version,path,scale,mode,pages:doc.numPages,open_ms:open,outline_ms,first_ms:times[0],median_ms:sorted[Math.floor(sorted.length/2)],p95_ms:sorted[Math.floor(sorted.length*.95)],total_render_s:times.reduce((a,b)=>a+b)/1000,renders:times.length,max_event_loop_lag_ms:maxLag,pixels};await doc.loadingTask?.destroy();return result;
+};
+</script>
+<script type="module">
+import * as pdfjs from '/node_modules/pdfjs-dist/build/pdf.mjs';
+import {QuickJSSandbox} from '/node_modules/pdfjs-dist/build/pdf.sandbox.mjs';
+window.probeSheet=async()=>{
+const doc=await pdfjs.getDocument({url:'/pdf/sheet',wasmUrl:'/node_modules/pdfjs-dist/wasm/',standardFontDataUrl:'/node_modules/pdfjs-dist/standard_fonts/'}).promise;
+console.log('PROBE loaded');const objects=await doc.getFieldObjects();const actions=await doc.getJSActions();const art=objects.get("Art")[0];const text=objects.get("Genere")[0];
+const events=[];window.addEventListener('updatefromsandbox',e=>events.push(e.detail));
+const t=performance.now(); const sandbox=await QuickJSSandbox('/node_modules/pdfjs-dist/wasm/');sandbox.create({objects,calculationOrder:await doc.getCalculationOrderIds(),appInfo:{platform:navigator.platform,language:navigator.language},docInfo:{numPages:doc.numPages,actions}});const sandbox_ms=performance.now()-t;
+sandbox.dispatchEvent({id:'doc',name:'Open'}); const before=events.length; const start=performance.now();
+for(let i=0;i<100;i++) sandbox.dispatchEvent({id:art.id,name:'Action'});
+const actions_ms=performance.now()-start; const after=events.slice(before);
+doc.annotationStorage.setValue(text.id,{value:'Benchmark Test'});
+const st=performance.now();const saved=await doc.saveDocument();console.log("PROBE saved",saved.length);const save_ms=performance.now()-st;
+const reopened=await pdfjs.getDocument({data:saved.slice()}).promise;const value=(await reopened.getFieldObjects()).get("Genere")[0].value;
+const result={fields:objects.size,art,art_actions:Array.from(art.actions||[]),doc_actions:actions,sandbox_ms,actions_100_ms:actions_ms,action_events:after,saved_bytes:saved.length,save_ms,reopened_value:value,saved_base64:btoa(Array.from(saved,x=>String.fromCharCode(x)).join(''))};sandbox.nukeSandbox();await reopened.loadingTask?.destroy();await doc.loadingTask?.destroy();return result;
+};
+</script>

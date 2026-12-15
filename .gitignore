@@ -1,0 +1,10 @@
+node_modules/
+tmp/
+.build/
+.swiftpm/
+dist/
+vendor/pdfium/
+output/
+__pycache__/
+*.pyc
+.DS_Store

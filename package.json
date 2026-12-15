@@ -1,0 +1,19 @@
+{
+  "name": "ludicrous-pdf",
+  "version": "1.0.0",
+  "description": "Reproducible desktop PDF rendering and form compatibility benchmarks",
+  "scripts": {
+    "benchmark": "tmp/bench-venv/bin/python benchmark/run-all.py",
+    "report": "tmp/bench-venv/bin/python benchmark/report.py"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "electron": "^45.7.0",
+    "pdfjs-dist": "^6.5.438",
+    "playwright": "^1.66.0"
+  },
+  "private": true
+}

@@ -1,0 +1,4 @@
+const {chromium}=require('playwright');const fs=require('fs');
+(async()=>{const results=[];for(const path of ['book','triple'])for(let rep=0;rep<3;rep++){
+const browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-timer-throttling','--disable-renderer-backgrounding']});
+const page=await browser.newPage({viewport:{width:1100,height:900},deviceScaleFactor:1});await page.goto('http://127.0.0.1:8765/benchmark/renderer.html');await page.waitForFunction(()=>window.runBenchmark);const result=await page.evaluate(path=>runBenchmark(path,3,'random'),path);result.chrome=browser.version();result.rep=rep;results.push(result);fs.writeFileSync('output/pdf/chrome-results.json',JSON.stringify(results,null,2));console.log(JSON.stringify(result));await browser.close();}})().catch(e=>{console.error(e);process.exit(1)});
