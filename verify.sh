@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [ ! -f vendor/pdfium/lib/libpdfium.dylib ]; then ./scripts/fetch-pdfium.sh; fi
 ./scripts/test-macos-models.sh
 if [ -z "${PDF_TEST_PYTHON:-}" ]; then
   if [ ! -x tmp/test-venv/bin/python ]; then python3 -m venv tmp/test-venv; fi

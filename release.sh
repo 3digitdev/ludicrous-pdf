@@ -9,6 +9,8 @@ from pathlib import Path
 version=sys.argv[1]
 if not re.fullmatch(r'\d+\.\d+\.\d+', version): raise SystemExit('Use a version such as 0.1.1')
 p=Path('macos/Info.plist'); info=plistlib.loads(p.read_bytes())
+if tuple(map(int,version.split('.'))) < tuple(map(int,info['CFBundleShortVersionString'].split('.'))):
+    raise SystemExit('Release versions must not go backwards')
 if info['CFBundleShortVersionString'] != version:
     info['CFBundleShortVersionString']=version
     info['CFBundleVersion']=str(int(info['CFBundleVersion'])+1)
