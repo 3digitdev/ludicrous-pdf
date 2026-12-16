@@ -1,5 +1,6 @@
 """Focused PDFium clipboard-state and persistent highlight operations."""
 import ctypes as C
+import os
 from pathlib import Path
 from reportlab.pdfgen import canvas
 from pypdf import PdfReader
@@ -12,7 +13,7 @@ c.acroForm.textfield(name='Name', x=52,y=535,width=240,height=26,value='Ada')
 c.acroForm.textfield(name='ReadOnly', x=52,y=450,width=240,height=26,value='Fixed',fieldFlags='readOnly')
 c.acroForm.textfield(name='Secret', x=52,y=365,width=240,height=26,value='',fieldFlags='password')
 c.showPage(); c.drawString(52,675,'Another page.'); c.showPage(); c.save()
-lib=C.CDLL(str(root/'tmp/libbrick-editing-tests.dylib'))
+lib=C.CDLL(os.environ.get("BRICK_TEST_LIBRARY", str(root/'tmp/libbrick-editing-tests.dylib')))
 class Host(C.Structure): _fields_=[('context',C.c_void_p),('navigate',C.c_void_p),('uri',C.c_void_p),('alert',C.c_void_p)]
 class Rect(C.Structure): _fields_=[('x',C.c_double),('y',C.c_double),('width',C.c_double),('height',C.c_double)]
 class State(C.Structure): _fields_=[('flags',C.c_int),('focus',Rect)]

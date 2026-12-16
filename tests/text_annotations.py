@@ -1,5 +1,6 @@
 """Exercise real PDFium text selection, annotation persistence, and streamed saves."""
 import ctypes as C
+import os
 import time
 from pathlib import Path
 from reportlab.pdfgen import canvas
@@ -27,7 +28,7 @@ w.pages[0][NameObject('/AA')] = DictionaryObject({
 })
 scripted = ROOT/'tmp/text-selection-scripted.pdf'; w.write(scripted); scripted.replace(fixture)
 
-lib = C.CDLL(str(ROOT / 'tmp/libbrick-search-tests.dylib'))
+lib = C.CDLL(os.environ.get("BRICK_TEST_LIBRARY", str(ROOT / 'tmp/libbrick-search-tests.dylib')))
 class Host(C.Structure): _fields_ = [('context', C.c_void_p), ('navigate', C.c_void_p), ('uri', C.c_void_p), ('alert', C.c_void_p)]
 class Rect(C.Structure): _fields_ = [('x', C.c_double), ('y', C.c_double), ('width', C.c_double), ('height', C.c_double)]
 class Range(C.Structure): _fields_ = [('start', C.c_int), ('length', C.c_int)]

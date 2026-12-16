@@ -1,4 +1,5 @@
 import ctypes as C
+import os
 from pathlib import Path
 from reportlab.pdfgen import canvas
 
@@ -9,7 +10,7 @@ c.setFont('Helvetica',18);c.drawString(72,720,'Dragon dragon DRAGON')
 c.drawString(72,680,'The dragon guards the bridge.')
 c.acroForm.textfield(name='Name',x=72,y=600,width=180,height=24,value='Arden')
 c.showPage();c.setFont('Helvetica',18);c.drawString(72,720,'Another dragon. Dragon returns.');c.showPage();c.save()
-lib=C.CDLL(str(ROOT/'tmp/libbrick-search-tests.dylib'))
+lib=C.CDLL(os.environ.get("BRICK_TEST_LIBRARY", str(ROOT/'tmp/libbrick-search-tests.dylib')))
 class Host(C.Structure):_fields_=[('context',C.c_void_p),('navigate',C.c_void_p),('uri',C.c_void_p),('alert',C.c_void_p)]
 class Rect(C.Structure):_fields_=[('x',C.c_double),('y',C.c_double),('width',C.c_double),('height',C.c_double)]
 class Hit(C.Structure):_fields_=[('start',C.c_int),('length',C.c_int),('rect',Rect),('context',C.c_uint16*384),('context_length',C.c_int),('match_offset',C.c_int),('match_length',C.c_int)]
