@@ -62,5 +62,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>" --features)
   add_test(NAME desktop_session COMMAND "${Python3_EXECUTABLE}" -X utf8
     "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>" --session)
-  set_tests_properties(desktop_smoke desktop_features desktop_session PROPERTIES TIMEOUT 45 LABELS desktop)
+  add_test(NAME desktop_tabs COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>" --tabs)
+  set_tests_properties(desktop_smoke desktop_features desktop_session desktop_tabs
+    PROPERTIES TIMEOUT 45 LABELS desktop)
 endif()

@@ -223,6 +223,7 @@ struct Desk {
   void command(int);
   void open(wstring, bool forceNew = false);
   Viewer *add(Viewer *existing = nullptr);
+  bool canCloseTab() const;
   void close(Viewer *);
   void finishClose(Viewer *, bool);
   void closed(Viewer *);

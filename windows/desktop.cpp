@@ -161,6 +161,10 @@ void Desk::menu(HWND h) {
   if (old)
     DestroyMenu(old);
 }
+bool Desk::canCloseTab() const {
+  return active && !exiting && !exporting && !active->saving && !active->closing &&
+         !active->checkingClose && (active->pages || active->loading || docs.size() > 1);
+}
 void Desk::menuState(HMENU m) {
   if (!active)
     return;
@@ -195,9 +199,15 @@ void Desk::menuState(HMENU m) {
       continue;
     bool en = true, check = false;
     switch (id) {
-    case ClosePDF:
-      en = ok && !v.saving && !v.checkingClose && !v.closing && !exporting;
+    case ClosePDF: {
+      en = canCloseTab();
+      wchar_t tab[] = L"&Close Tab\tCtrl+W", pdf[] = L"&Close PDF\tCtrl+W";
+      MENUITEMINFOW label{sizeof(label)};
+      label.fMask = MIIM_STRING;
+      label.dwTypeData = v.pages || v.loading ? pdf : tab;
+      SetMenuItemInfoW(m, i, TRUE, &label);
       break;
+    }
     case Undo:
       en = field || s.undo;
       break;
@@ -563,7 +573,7 @@ void Desk::command(int id) {
     add();
     break;
   case ClosePDF:
-    if (active->pages && !active->loading)
+    if (canCloseTab())
       close(active);
     break;
   case Quit:
@@ -624,7 +634,8 @@ void Desk::command(int id) {
     break;
   case HelpKeys:
     MessageBoxW(h,
-                L"Ctrl+O    Open PDF or Tandem file\nCtrl+S    Save a copy\nCtrl+G    Go to "
+                L"Ctrl+T    New tab\nCtrl+W    Close PDF or tab\nCtrl+O    Open PDF or Tandem "
+                L"file\nCtrl+S    Save a copy\nCtrl+G    Go to "
                 L"page\nAlt+Left / Right    Navigation history\nCtrl+F    Find    \u00b7    F3    "
                 L"Next result\nCtrl+D    Bookmark page\nCtrl+Shift+H    Highlight "
                 L"selection\nCtrl+Shift+N    Add note\nCtrl+wheel    Zoom at pointer\nAlt+drag or "
