@@ -12,3 +12,4 @@ if [ -z "${PDF_TEST_PYTHON:-}" ]; then
 fi
 PYTHON="$PDF_TEST_PYTHON" ./scripts/test-search.sh
 PYTHON="$PDF_TEST_PYTHON" ./scripts/test-samples.sh
+PYTHON="$PDF_TEST_PYTHON" bash ./scripts/test-editing.sh

@@ -16,24 +16,53 @@ Windows and Linux versions are planned; they are not available yet.
 - Document tabs, drag-and-drop opening, and recent files.
 - Contents tree and local bookmarks with rename support.
 - Search with context previews and Match Case.
+- Tandem PDFs: saved pairs, side-by-side reading, collapsible panes, and separate windows.
+- Text selection, highlights, notes, and links between passages in paired PDFs.
 - Zoom, page fitting, and rotation.
+- Independent Single/Continuous and Facing Pages controls, plus ⌘/Ctrl-scroll and trackpad pinch zoom.
 - Light/dark appearance and interface font settings (**⌘,**).
 - Update checks at launch and hourly. Installation is your choice.
 
 Try the [interactive character sheet](samples/wayfarer-character-sheet.pdf) for autofill, calculations, and collapsible sections.
 
-The viewer currently displays one page at a time. Some Acrobat-specific JavaScript APIs, printing, and general text selection are not implemented.
+Page flow and Facing Pages are separate controls in **View** and the floating zoom panel. Continuous scrolling renders nearby pages only. Hold **⌘** or **Ctrl** while scrolling to zoom, or pinch on a Mac trackpad; zoom stays anchored to the pointer.
+
+Some Acrobat-specific JavaScript APIs and printing are not implemented.
+
+## Text and highlights
+
+Drag to select text, double-click a word, or Shift-click to extend the selection. Use **Annotate → Highlight Selection** (**⇧⌘H**) or right-click **Highlight**. Highlights use pastel orange and save into the PDF with **Save Copy**. Click or right-click a highlight to edit its note or remove it.
+
+Edit and right-click menus include Copy, Cut, Paste, Delete, Select All, Deselect, Undo/Redo, Copy Page Text, and Search Selection. Cut/Paste/Delete edit form text; Copy and highlighting also work on printed page text. Regular textboxes use the standard Mac editing commands. The app checks the focused field and document permissions before enabling actions.
+
+**Search in Browser** in Edit or the right-click menu searches selected words or form text with Google in your default browser.
+
+New highlights, their note edits, and deletion can be undone during the current session. Selection covers the active page; multi-page selection is still a follow-up.
+
+## Tandem PDFs
+
+Click **Start Tandem Mode** to maximize the window and split it into two panes. Click anywhere in either empty pane to choose a PDF. If a PDF is already open, it stays on the left. The pair saves once both PDFs are open. You can also open a saved Tandem file directly. The pair opens side by side in a maximized window. Use the button beside either pane’s title to collapse it or restore both panes. **⌘J** changes focus. The Tandem menu also offers separate windows.
+
+Select text and click **Tandem Link**. In the outlined pane, click **Link to This Page** or select text and click **Link to Selected Text**. Press Escape to cancel. Click linked text to jump or delete the link. Command-click the text to jump immediately. **⌥⌘[** returns to the previous passage.
+
+Drag the floating link button to move it. Click it to list the current page’s links and hover over a row to highlight its text. Right-click a selection to search either PDF or both.
+
+Pairs and their links save locally. Opening either PDF offers to open its partner; **Open PDFs Independently** separates them. **Save Workspace As…** saves a `.tandem` relationship file referencing the PDFs. **Export Tandem…** creates a portable `.tandempdf` package containing both PDFs, current form edits, notes, and links. The PDFs remain usable on their own. Use **Save Copy** to save PDF highlights and notes outside the package; cross-document links live in the Tandem workspace.
+
+Performance and resource limits, test commands, and current gaps are documented in the [development notes](docs/DEVELOPMENT.md#tandem-validation).
 
 ## Build
 
 Install Apple's Command Line Tools, then run:
 
 ```sh
-./scripts/build-macos.sh
-open 'dist/Ludicrous PDF.app'
+./dev.sh
+open 'dist/Ludic Preview.app'
 ```
 
 The first build downloads the pinned PDFium and Sparkle dependencies. No Electron or browser runtime is used.
+
+`./dev.sh` builds **Ludic Preview**, an incremental debug app with a construction-fence icon, for this Mac and reuses unchanged frameworks. For optimized performance checks or a universal Apple Silicon/Intel build, use `./scripts/build-macos.sh --release`. Release publishing always builds both architectures.
 
 ## Publish a release
 

@@ -6,9 +6,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
   var hasUnsavedDocuments: (() -> Bool)?
 
   func start() {
-    // Test launches never contact the feed or start background update work.
+    // Development and test builds never replace the local app with a release.
     guard !CommandLine.arguments.contains("--snapshot"),
       !CommandLine.arguments.contains("--self-test"),
+      Bundle.main.object(forInfoDictionaryKey: "LudicrousBuildConfiguration") as? String != "debug",
       Bundle.main.bundleURL.pathExtension == "app" else { return }
     let controller = SPUStandardUpdaterController(
       startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)

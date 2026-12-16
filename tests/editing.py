@@ -1,0 +1,77 @@
+"""Focused PDFium clipboard-state and persistent highlight operations."""
+import ctypes as C
+from pathlib import Path
+from reportlab.pdfgen import canvas
+from pypdf import PdfReader
+
+root = Path(__file__).resolve().parents[1]
+fixture = root/'tmp/editing.pdf'
+c = canvas.Canvas(str(fixture), pagesize=(612,792), invariant=1)
+c.setFont('Helvetica',18); c.drawString(52,675,'A dragon guards the northern bridge.')
+c.acroForm.textfield(name='Name', x=52,y=535,width=240,height=26,value='Ada')
+c.acroForm.textfield(name='ReadOnly', x=52,y=450,width=240,height=26,value='Fixed',fieldFlags='readOnly')
+c.acroForm.textfield(name='Secret', x=52,y=365,width=240,height=26,value='',fieldFlags='password')
+c.showPage(); c.drawString(52,675,'Another page.'); c.showPage(); c.save()
+lib=C.CDLL(str(root/'tmp/libbrick-editing-tests.dylib'))
+class Host(C.Structure): _fields_=[('context',C.c_void_p),('navigate',C.c_void_p),('uri',C.c_void_p),('alert',C.c_void_p)]
+class Rect(C.Structure): _fields_=[('x',C.c_double),('y',C.c_double),('width',C.c_double),('height',C.c_double)]
+class State(C.Structure): _fields_=[('flags',C.c_int),('focus',Rect)]
+class Buffer(C.Structure): _fields_=[('data',C.c_void_p),('length',C.c_size_t),('width',C.c_int),('height',C.c_int),('stride',C.c_int)]
+class Region(C.Structure): _fields_=[('index',C.c_int),('editable',C.c_int),('has_note',C.c_int),('identifier',C.c_char*128),('rect',Rect)]
+def bind(name,result,*args):
+ f=getattr(lib,name); f.restype=result; f.argtypes=list(args); return f
+open_pdf=bind('brick_open',C.c_void_p,C.c_char_p,C.c_char_p,Host)
+close=bind('brick_close',None,C.c_void_p); select=bind('brick_select_page',C.c_int,C.c_void_p,C.c_int)
+state=bind('brick_edit_state',State,C.c_void_p); focus=bind('brick_focus_field',C.c_int,C.c_void_p,C.c_char_p)
+all_text=bind('brick_select_all',C.c_int,C.c_void_p); selected=bind('brick_selected_text',Buffer,C.c_void_p)
+replace=bind('brick_replace_selection',None,C.c_void_p,C.POINTER(C.c_uint16))
+value=bind('brick_field_value',Buffer,C.c_void_p,C.c_char_p); free=bind('brick_free_buffer',None,Buffer)
+undo=bind('brick_undo',C.c_int,C.c_void_p); redo=bind('brick_redo',C.c_int,C.c_void_p)
+add=bind('brick_add_highlight_on_page',C.c_int,C.c_void_p,C.c_int,C.POINTER(Rect),C.c_int,C.POINTER(C.c_uint16),C.POINTER(C.c_uint16))
+regions=bind('brick_annotation_regions',Buffer,C.c_void_p); note=bind('brick_annotation_note',Buffer,C.c_void_p,C.c_int)
+update=bind('brick_update_annotation',C.c_int,C.c_void_p,C.c_int,C.POINTER(C.c_uint16),C.c_int)
+save=bind('brick_save_file',C.c_int,C.c_void_p,C.c_char_p)
+render=bind('brick_render',Buffer,C.c_void_p,C.c_int,C.c_int)
+def data(b):
+ try:return C.string_at(b.data,b.length) if b.data else b''
+ finally:free(b)
+def text(s):return(C.c_uint16*(len(s.encode('utf-16-le'))//2+1)).from_buffer_copy(s.encode('utf-16-le')+b'\0\0')
+d=open_pdf(str(fixture).encode(),None,Host()); assert d
+try:
+ assert select(d,0)
+ assert state(d).flags & 64 and state(d).flags & 128 and not state(d).flags & 2
+ assert focus(d,b'Name') and all_text(d)
+ assert state(d).flags & 1 and state(d).flags & 2 and state(d).flags & 4
+ assert data(selected(d))==b'Ada'
+ replace(d,text('')); all_text(d); assert data(selected(d))==b''
+ assert state(d).flags & 8 and undo(d); all_text(d); assert data(selected(d))==b'Ada'
+ assert state(d).flags & 16 and redo(d); all_text(d); assert data(selected(d))==b''
+ replace(d,text('Mira')); all_text(d); assert data(selected(d))==b'Mira'
+ focus(d,b'ReadOnly'); assert not state(d).flags & 2
+ assert data(value(d,b'Name'))==b'Mira'
+ replace(d,text('Broken')); assert data(value(d,b'ReadOnly'))==b'Fixed'
+ assert focus(d,b'Secret')
+ replace(d,text('secret')); assert all_text(d)
+ assert state(d).flags & 32 and not state(d).flags & 4 and data(selected(d))==b''
+ print('PASS form clipboard state, replacement/deletion, undo/redo, read-only fields, and password copy protection')
+ assert select(d,1)
+ rects=(Rect*1)(Rect(65,670,55,22))
+ assert add(d,0,rects,1,text(''),text('editing-highlight'))
+ assert select(d,0)
+ b=data(regions(d)); items=(Region*(len(b)//C.sizeof(Region))).from_buffer_copy(b)
+ assert len(items)==1 and items[0].identifier==b'editing-highlight' and items[0].editable and not items[0].has_note
+ assert data(note(d,items[0].index))==b''
+ assert update(d,items[0].index,text('A useful note'),0)
+ assert data(note(d,items[0].index))==b'A useful note'
+ saved=root/'tmp/editing-saved.pdf'; assert save(d,str(saved).encode())
+ assert any(a.get_object().get('/Contents')=='A useful note' for a in PdfReader(saved).pages[0]['/Annots'])
+ reopened=open_pdf(str(saved).encode(),None,Host()); assert reopened
+ try:
+  assert select(reopened,0) and data(regions(reopened))
+  pixels=data(render(reopened,612,792)); assert pixels[(120*612+66)*4:(120*612+66)*4+3] != b'\xff\xff\xff'
+ finally:close(reopened)
+ assert update(d,items[0].index,None,1) and data(regions(d))==b''
+ assert save(d,str(saved).encode())
+ assert all(a.get_object().get('/Subtype')!='/Highlight' for a in PdfReader(saved).pages[0]['/Annots'])
+ print('PASS off-page highlight creation, selectable regions, empty notes, note editing, deletion, and saved PDF persistence')
+finally:close(d)

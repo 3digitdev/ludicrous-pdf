@@ -3,9 +3,11 @@
 import argparse,json,subprocess,time
 from pathlib import Path
 import psutil
+from profile_build import require_release_app
 
 ROOT=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser();p.add_argument('files',nargs='+');p.add_argument('--query',default='dragon');p.add_argument('--search-tab',type=int,default=0);p.add_argument('--label',default='tabs-performance');args=p.parse_args()
+require_release_app(ROOT)
 out=ROOT/'output/macos';out.mkdir(parents=True,exist_ok=True)
 command=[str(ROOT/'dist/Ludicrous PDF.app/Contents/MacOS/LudicrousPDF')]
 for path in args.files:command+=['--open',str(Path(path).resolve())]

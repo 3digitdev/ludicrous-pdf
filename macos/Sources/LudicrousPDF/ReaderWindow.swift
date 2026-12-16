@@ -47,7 +47,26 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
 {
   let engine = PDFEngine()
   let canvas = PageCanvas(frame: .zero)
-  let scroll = NSScrollView()
+  let scroll = PDFScrollView()
+  private var pageLayout = PDFPageLayout()
+  private(set) var pageMode: PDFPageMode = .single
+  private var cachedPixels: [Int: Int] = [:]
+  private var previewWork: DispatchWorkItem?
+  private var zoomWork: DispatchWorkItem?
+  private var previewInFlight: Set<Int> = []
+  private var changingPageGeometry = false
+  private var zooming = false
+  private var contentRevision: UInt64 = 0
+  private var preserveZoomAnchor = false
+  private var awaitingPageFrame = false
+  var activeFrameReady: Bool { !awaitingPageFrame && canvas.image != nil && canvas.interactionEnabled }
+  private(set) var displayedFrameCount = 0
+  var zoomFactor: CGFloat { zoom }
+  var pageImagesReady: Bool {
+    !zooming && activeFrameReady && (pageMode == .single || (previewInFlight.isEmpty && wantedPages().allSatisfy { $0 == currentPage || canvas.pageImages[$0] != nil }))
+  }
+  var residentPageCount: Int { canvas.pageImages.count + (canvas.image == nil ? 0 : 1) }
+  var residentPixelCount: Int { cachedPixels.values.reduce(0, +) + (canvas.image == nil ? 0 : lastFramePixelCount) }
   private let split = NSSplitView()
   private let sidebar = SidebarView()
   private let outline = NSOutlineView()
@@ -57,10 +76,14 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private let sidebarMessage = NSTextField(wrappingLabelWithString: "")
   private let spinner = NSProgressIndicator()
   private let emptyState = NSView()
+  let linkTools = TandemTools()
   private let readerSurface = ReaderSurface()
-  private let titleLabel = NSTextField(labelWithString: "Ludicrous PDF")
+  private let titleLabel = NSTextField(labelWithString: AppIdentity.name)
   private let zoomPanel = NSVisualEffectView()
   private let fitPicker = NSPopUpButton()
+  private let pageFlowPicker = NSPopUpButton()
+  private let facingButton = NSButton()
+  private var zoomControlsStack: NSStackView?
   let searchField = NSSearchField()
   private let caseButton = NSButton(checkboxWithTitle: "Match Case", target: nil, action: nil)
   private let searchPanel = NSVisualEffectView()
@@ -89,12 +112,14 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private var bookmarks: [SavedBookmark] = []
   private(set) var info: DocumentInfo?
   private(set) var currentPage = 0
+  private var backPages: [Int] = []
+  private var forwardPages: [Int] = []
   private var logicalPageSize = CGSize(width: 612, height: 792)
   private var zoom: CGFloat = 1
   private var fit: Fit = .width
   private var layoutGeneration = 0
   private var resizeWork: DispatchWorkItem?
-  private var timer: Timer?
+  private var lastViewportSize = CGSize.zero
   private var suppressClose = false
   private(set) var isDirty = false
   var onFirstFrame: (() -> Void)?
@@ -103,16 +128,173 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   var onDroppedURLs: (([URL]) -> Void)?
   var onClosed: ((ReaderWindow) -> Void)?
   var onActivated: (() -> Void)?
+  private(set) var openingURL: URL?
   var isOpening = false
+  private(set) var isClosing = false
+  weak var tandem: TandemSession?
+  weak var embeddedHost: ReaderWindow?
+  var presentationVisible = true
+  var renderPixelBudget: CGFloat = 24_000_000
+  var presentationWindow: NSWindow? { embeddedHost?.window ?? window }
+  var tandemReady: (() -> Void)?
+  private var pendingPosition: TandemPosition?
+  private var scopePicker = NSSegmentedControl(labels: ["This PDF", "Other PDF", "Both"], trackingMode: .selectOne, target: nil, action: nil)
+  private var combinedHits: [TandemSearchRow]?
+  private var scopedUpdate: ((SearchUpdate) -> Void)?
+  private let tandemOffer = NSButton(title: "", target: nil, action: nil)
+  var openSuggestedTandem: (() -> Void)?
+  var selectedPassage: TextPassage? { canvas.passage }
+  var onPassageChanged: ((TextPassage?) -> Void)?
+  private(set) var lastFramePixelCount = 0
+  private var exportLocked = false
   var searchMatchCount: Int { searchHits.count }
   enum Fit { case width, page, manual }
+
+  private func clearPageCache() {
+    engine.cancelPreviews(); previewWork?.cancel(); previewInFlight = []
+    cachedPixels = [:]; canvas.pageImages = [:]; canvas.otherSearchRects = [:]
+  }
+  private func exchangeActiveImage(to page: Int) {
+    guard currentPage != page else { return }
+    engine.cancelPreviews(); previewInFlight = []
+    if let image = canvas.image {
+      canvas.pageImages[currentPage] = image; cachedPixels[currentPage] = lastFramePixelCount
+    }
+    canvas.image = canvas.pageImages.removeValue(forKey: page)
+    lastFramePixelCount = cachedPixels.removeValue(forKey: page) ?? 0
+  }
+  private func wantedPages() -> [Int] {
+    guard pageMode != .single, !pageLayout.frames.isEmpty else { return [currentPage] }
+    let visible = pageLayout.visiblePages(in: scroll.contentView.bounds)
+    var result = [currentPage]
+    for page in visible where !result.contains(page) { result.append(page) }
+    for page in pageLayout.visiblePages(in: scroll.contentView.bounds.insetBy(dx: -100, dy: -180)) where !result.contains(page) {
+      result.append(page)
+    }
+    if !pageMode.isContinuous { result = result.filter { !pageLayout.frames[$0].isNull } }
+    return Array(result.prefix(12))
+  }
+  private func displayPageFrames() {
+    guard !pageLayout.frames.isEmpty else { canvas.pageFrames = [:]; return }
+    let pages = wantedPages()
+    canvas.pageFrames = Dictionary(uniqueKeysWithValues: pages.map { ($0, pageLayout.frames[$0]) })
+    canvas.needsDisplay = true
+  }
+  private func desiredPreviewPixels(_ page: Int) -> Int {
+    let size = pageLayout.size(page)
+    let budget = renderPixelBudget / CGFloat(max(1, wantedPages().count))
+    let scale = min(zoom * (presentationWindow?.backingScaleFactor ?? 2),
+      sqrt(budget / (size.width * size.height)), 15_000 / max(size.width, size.height))
+    return Int(max(1, floor(size.width * scale))) * Int(max(1, floor(size.height * scale)))
+  }
+  private func activateVisiblePage(_ page: Int) {
+    guard pageMode != .single, page != currentPage, page >= 0, page < pageLayout.count else { return }
+    engine.cancelLocation(); engine.clearSelection()
+    canvas.cancelContextMenu(); canvas.annotations = []; canvas.selectedAnnotation = nil
+    exchangeActiveImage(to: page)
+    currentPage = page; canvas.activePage = page
+    logicalPageSize = pageLayout.size(page); canvas.pageSize = logicalPageSize
+    canvas.passage = nil; canvas.selectionRects = []; canvas.searchRects = []; canvas.activeSearchRects = []; canvas.marks = []
+    pageField.stringValue = String(page + 1); sizePageField()
+    render()
+    // The render selecting this PDFium page is queued before the click input.
+    canvas.interactionEnabled = !exportLocked
+    tandem?.updateHeaders()
+  }
+  private func updatePageViewport(renderActive: Bool = true) {
+    guard pageMode != .single, engineActive, isSelectedTab, info != nil, !zooming else { return }
+    if renderActive {
+      let visible = pageLayout.visiblePages(in: scroll.contentView.bounds)
+      if !visible.contains(currentPage), let page = visible.first { activateVisiblePage(page) }
+    }
+    let wanted = wantedPages(), keep = Set(wanted)
+    for page in Array(canvas.pageImages.keys) where !keep.contains(page) {
+      canvas.pageImages.removeValue(forKey: page); cachedPixels.removeValue(forKey: page)
+    }
+    displayPageFrames()
+    canvas.otherSearchRects = [:]
+    for page in wanted where page != currentPage {
+      let size = pageLayout.size(page)
+      canvas.otherSearchRects[page] = searchHits.filter { $0.page == page }.flatMap(\.rects).map {
+        PDFPageLayout.normalized($0, size: size, rotation: rotationTurns)
+      }
+    }
+    let missing = wanted.filter { $0 != currentPage && cachedPixels[$0] != desiredPreviewPixels($0) && !previewInFlight.contains($0) }
+    guard !missing.isEmpty else { return }
+    // Replace the pending plan, retaining at most one in-flight PDFium raster.
+    let pending = wanted.filter { $0 != currentPage && cachedPixels[$0] != desiredPreviewPixels($0) }
+    previewInFlight = Set(pending)
+    engine.previewPages(pending, scale: zoom * (presentationWindow?.backingScaleFactor ?? 2),
+      pixelBudget: renderPixelBudget / CGFloat(max(1, wanted.count))) { [weak self] frame in
+      guard let self, pageMode != .single, engineActive, isSelectedTab else { return }
+      previewInFlight.remove(frame.index)
+      guard wantedPages().contains(frame.index), frame.index != currentPage else { return }
+      let old = pageLayout.size(frame.index)
+      pageLayout.sizes[frame.index] = frame.size
+      let pixels = frame.image.width * frame.image.height
+      for page in Array(canvas.pageImages.keys) where page != frame.index && residentPixelCount - (cachedPixels[frame.index] ?? 0) + pixels > Int(renderPixelBudget) {
+        canvas.pageImages.removeValue(forKey: page); cachedPixels.removeValue(forKey: page)
+      }
+      if residentPixelCount - (cachedPixels[frame.index] ?? 0) + pixels <= Int(renderPixelBudget) {
+        canvas.pageImages[frame.index] = NSImage(cgImage: frame.image, size: frame.size)
+        cachedPixels[frame.index] = pixels
+      }
+      if old != frame.size {
+        let anchor = canvas.pageRect.minY - scroll.contentView.bounds.minY
+        layoutPage()
+        changingPageGeometry = true
+        scroll.contentView.scroll(to: CGPoint(x: scroll.contentView.bounds.minX, y: canvas.pageRect.minY - anchor))
+        scroll.reflectScrolledClipView(scroll.contentView); changingPageGeometry = false
+      }
+      canvas.needsDisplay = true
+    }
+  }
+  func setPageMode(continuous: Bool, facing: Bool) {
+    let mode: PDFPageMode = continuous ? (facing ? .continuousFacing : .continuous) : (facing ? .facing : .single)
+    guard mode != pageMode else { return }
+    clearPageCache(); pageMode = mode; pageLayout.mode = mode
+    pageFlowPicker.selectItem(at: continuous ? 1 : 0); facingButton.state = facing ? .on : .off
+    go(to: currentPage); tandem?.scheduleSave()
+  }
+  @objc func singlePageMode(_ sender: Any? = nil) { setPageMode(continuous: false, facing: pageMode.isFacing) }
+  @objc func continuousPageMode(_ sender: Any? = nil) { setPageMode(continuous: true, facing: pageMode.isFacing) }
+  @objc func toggleFacingPages(_ sender: Any? = nil) { setPageMode(continuous: pageMode.isContinuous, facing: !pageMode.isFacing) }
+  @objc private func pageFlowChanged(_ sender: NSPopUpButton) {
+    setPageMode(continuous: sender.indexOfSelectedItem == 1, facing: pageMode.isFacing)
+  }
+  func gestureZoom(_ factor: CGFloat, at point: CGPoint, ended: Bool) {
+    guard info != nil, factor.isFinite, factor > 0, engineActive, !exportLocked else { return }
+    canvas.cancelContextMenu()
+    if let tandem, tandem.activeReader !== self { tandem.activate(self) }
+    guard factor != 1 || zooming else { return }
+    guard min(5, max(0.15, zoom * factor)) != zoom || zooming else { return }
+    let oldPoint = canvas.convert(point, from: scroll)
+    let anchorPage = canvas.pageFrames.first(where: { $0.value.contains(oldPoint) })?.key ?? currentPage
+    let rect = canvas.pageFrames[anchorPage] ?? canvas.pageRect
+    let unit = CGPoint(x: (oldPoint.x - rect.minX) / max(1, rect.width), y: (oldPoint.y - rect.minY) / max(1, rect.height))
+    let offset = CGPoint(x: oldPoint.x - scroll.contentView.bounds.minX, y: oldPoint.y - scroll.contentView.bounds.minY)
+    zooming = true; zoomWork?.cancel(); engine.cancelPreviews(); previewWork?.cancel(); previewInFlight = []
+    preserveZoomAnchor = true; highlightGeneration += 1
+    fit = .manual; fitPicker.selectItem(at: 3); zoom = min(5, max(0.15, zoom * factor))
+    layoutPage()
+    let updated = pageMode == .single ? canvas.pageRect : pageLayout.frames[anchorPage]
+    changingPageGeometry = true
+    scroll.contentView.scroll(to: CGPoint(x: updated.minX + unit.x * updated.width - offset.x,
+      y: updated.minY + unit.y * updated.height - offset.y))
+    scroll.reflectScrolledClipView(scroll.contentView); changingPageGeometry = false
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }; zooming = false; render()
+    }
+    zoomWork = work; DispatchQueue.main.asyncAfter(deadline: .now() + (ended ? 0.01 : 0.09), execute: work)
+    showZoomControls(true)
+  }
 
   init() {
     let window = ReaderAppWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1220, height: 880),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
-    window.title = "Ludicrous PDF"
+    window.title = AppIdentity.name
     window.minSize = CGSize(width: 840, height: 580)
     window.center()
     window.titlebarAppearsTransparent = true
@@ -136,12 +318,32 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     super.init(window: window)
     window.registerForDraggedTypes([.fileURL])
     window.onDropPDFs = { [weak self] urls in self?.onDroppedURLs?(urls) }
-    window.onMouseDown = { [weak self] event in
+    window.onMouseDown = { [weak self, weak window] event in
+      if let window { self?.tandem?.activate(at: event.locationInWindow, window: window) }
       guard let self, pageField.currentEditor() != nil else { return }
       let bounds = pageField.convert(pageField.bounds, to: nil)
       if !bounds.contains(event.locationInWindow) { pageEntered() }
     }
+    window.onNavigationKey = { [weak self, weak window] event in
+      guard let self, let window, window.attachedSheet == nil else { return false }
+      let reader = tandem?.activeReader ?? self
+      guard reader.info != nil, !reader.canvas.editingState.focusedText,
+        window.firstResponder === window || window.firstResponder === reader.canvas ||
+        window.firstResponder === reader.scroll else { return false }
+      let modifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
+      switch (event.specialKey, modifiers) {
+      case (.leftArrow, .command): reader.historyBack(nil)
+      case (.rightArrow, .command): reader.historyForward(nil)
+      case (.leftArrow, []), (.upArrow, []): reader.previousPage()
+      case (.rightArrow, []), (.downArrow, []): reader.nextPage()
+      default:
+        guard event.charactersIgnoringModifiers == " ", modifiers.isEmpty || modifiers == .shift else { return false }
+        if modifiers == .shift { reader.previousPage() } else { reader.nextPage() }
+      }
+      return true
+    }
     window.onEscape = { [weak self, weak window] in
+      if let self, let window, tandem?.handleEscape(in: window) == true { return true }
       guard let self, let responder = window?.firstResponder, searchDrawerOpen else { return false }
       let editingSearch = searchField.currentEditor() === responder
       let insideDrawer = (responder as? NSView)?.isDescendant(of: searchPanel) == true
@@ -158,10 +360,6 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     split.adjustSubviews()
     NotificationCenter.default.addObserver(
       self, selector: #selector(applyInterfaceSettings), name: AppSettings.changed, object: nil)
-    timer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
-      guard let self, engineActive else { return }
-      engine.tick()
-    }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   private func setupViews() {
@@ -196,10 +394,15 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     scroll.autohidesScrollers = true
     scroll.drawsBackground = false
     scroll.documentView = canvas
+    scroll.onZoom = { [weak self] factor, point, ended in self?.gestureZoom(factor, at: point, ended: ended) }
+    canvas.onPageActivate = { [weak self] page in self?.activateVisiblePage(page) }
     scroll.frame = reader.bounds
     scroll.autoresizingMask = [.width, .height]
     reader.addSubview(scroll)
     scroll.contentView.postsFrameChangedNotifications = true
+    scroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(rememberTandemPosition),
+      name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     NotificationCenter.default.addObserver(
       self, selector: #selector(viewportChanged), name: NSView.frameDidChangeNotification,
       object: scroll.contentView)
@@ -265,6 +468,14 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     emptyState.frame = reader.bounds
     emptyState.autoresizingMask = [.width, .height]
     reader.addSubview(emptyState)
+    let background = NSButton(title: "", target: self, action: #selector(openDocument))
+    background.frame = emptyState.bounds
+    background.autoresizingMask = [.width, .height]
+    background.isBordered = false
+    background.focusRingType = .none
+    background.refusesFirstResponder = true
+    background.setAccessibilityElement(false)
+    emptyState.addSubview(background)
     let button = NSButton(title: "Open PDF…", target: self, action: #selector(openDocument))
     button.bezelStyle = .rounded
     button.keyEquivalent = "\r"
@@ -279,7 +490,8 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     setupSearchPanel()
     canvas.engine = engine
     canvas.input = { [weak self] kind, point, key, flags in
-      self?.engine.input(kind: kind, point: point, key: key, flags: flags)
+      guard let self else { return }
+      engine.input(kind: kind, point: point, key: key, flags: flags, page: currentPage)
     }
     canvas.insert = { [weak self] in self?.engine.insert($0) }
     split.setPosition(255, ofDividerAt: 0)
@@ -287,13 +499,40 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   }
   private func connectEngine() {
     engine.onFrame = { [weak self] frame in
-      guard let self, frame.index == currentPage, engineActive, isSelectedTab else { return }
+      guard let self, !isClosing, !zooming, frame.index == currentPage, engineActive, isSelectedTab else { return }
       canvas.image = NSImage(cgImage: frame.image, size: frame.size)
-      canvas.interactionEnabled = true
+      canvas.annotations = frame.annotations
+      if let selected = canvas.selectedAnnotation {
+        canvas.selectedAnnotation = frame.annotations.first { !$0.identifier.isEmpty ? $0.identifier == selected.identifier : $0.index == selected.index && $0.rects == selected.rects }
+      }
+      awaitingPageFrame = false
+      displayedFrameCount += 1
+      lastFramePixelCount = frame.image.width * frame.image.height
+      for page in Array(canvas.pageImages.keys) where residentPixelCount > Int(renderPixelBudget) {
+        canvas.pageImages.removeValue(forKey: page); cachedPixels.removeValue(forKey: page)
+      }
+      if frame.revision != contentRevision, pageMode != .single { clearPageCache() }
+      contentRevision = frame.revision
+      if pageMode != .single { updatePageViewport(renderActive: false) }
+      canvas.interactionEnabled = !exportLocked
       canvas.needsDisplay = true
       spinner.stopAnimation(nil)
       hasDisplayedPage = true
-      refreshHighlights(scrollToActive: true)
+      if let position = pendingPosition {
+        pendingPosition = nil
+        let rect = canvas.pageRect
+        let point: CGPoint
+        if pageMode != .single, let x = position.pageOffsetX, let y = position.pageOffsetY {
+          point = CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
+        } else { point = CGPoint(x: position.scrollX * canvas.bounds.width, y: position.scrollY * canvas.bounds.height) }
+        changingPageGeometry = true
+        scroll.contentView.scroll(to: point)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        changingPageGeometry = false
+      }
+      refreshHighlights(scrollToActive: !preserveZoomAnchor)
+      preserveZoomAnchor = false
+      tandem?.frameReady(self)
       if let callback = onFirstFrame {
         onFirstFrame = nil
         callback()
@@ -304,7 +543,32 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     engine.onDirty = { [weak self] in self?.setDirty($0) }
     engine.onURI = { [weak self] in self?.openExternal($0) }
     engine.onError = { [weak self] in self?.showError($0) }
+    engine.onSelection = { [weak self] passage in
+      guard let self, passage == nil || passage?.page == currentPage else { return }
+      canvas.passage = passage
+      if passage != nil { canvas.selectedAnnotation = nil }
+      canvas.selectionRects = passage?.viewRects ?? []
+      canvas.needsDisplay = true
+      tandem?.selectionChanged()
+      canvas.updateActions()
+      onPassageChanged?(passage)
+    }
+    canvas.onActivate = { [weak self] in if let self { tandem?.activate(self) } }
+    canvas.onAction = { [weak self] in self?.passageAction($0) }
+    engine.onEditingState = { [weak self] state in
+      self?.canvas.editingState = state
+      if state.focusedText { self?.canvas.selectedAnnotation = nil }
+    }
+    engine.onAnnotationChange = { [weak self] page in
+      guard let self else { return }
+      if page == currentPage { canvas.selectedAnnotation = nil; canvas.passage = nil; canvas.selectionRects = []; engine.clearSelection() }
+      canvas.pageImages.removeValue(forKey: page); cachedPixels.removeValue(forKey: page)
+      if previewInFlight.contains(page) { engine.cancelPreviews(); previewInFlight = [] }
+      updatePageViewport(renderActive: false)
+    }
   }
+  var onOpenPair: (() -> Void)?
+  @objc private func openPair() { onOpenPair?() }
   private func setupToolbar() {
     let toolbar = NSToolbar(identifier: "LudicrousPDF.Reader")
     toolbar.delegate = self
@@ -318,7 +582,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
     [
       .init("sidebar"), .space, .init("identity"), .flexibleSpace,
-      .init("page"), .space, .init("search"), .space,
+      .init("pair"), .space, .init("page"), .space, .init("search"), .space,
       .init("bookmark"), .space, .init("save"),
     ]
   }
@@ -338,6 +602,10 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   ) -> NSToolbarItem? {
     let item = NSToolbarItem(itemIdentifier: id)
     switch id.rawValue {
+    case "pair":
+      item.label = "Start Tandem Mode"
+      item.toolTip = item.label
+      item.view = iconButton("rectangle.split.2x1", item.label, #selector(openPair))
     case "sidebar":
       let button = iconButton("sidebar.left", "Sidebar", #selector(toggleSidebar))
       button.translatesAutoresizingMaskIntoConstraints = false
@@ -355,7 +623,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       item.view = titleLabel
       item.isBordered = false
-      item.label = "Ludicrous PDF"
+      item.label = AppIdentity.name
       item.visibilityPriority = .high
     case "page":
       pageField.alignment = .center
@@ -443,7 +711,11 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     }
     let navigation = NSStackView(views: [resultLabel, NSView(), previousResult, nextResult])
     navigation.spacing = 8
-    let controls = NSStackView(views: [header, searchField, caseButton, navigation])
+    scopePicker.selectedSegment = 0
+    scopePicker.isHidden = true
+    scopePicker.target = self
+    scopePicker.action = #selector(scopeChanged)
+    let controls = NSStackView(views: [header, searchField, scopePicker, caseButton, navigation])
     controls.orientation = .vertical
     controls.alignment = .leading
     controls.spacing = 12
@@ -484,13 +756,15 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     ])
   }
   private func revealSearchPanel() {
+    tandem?.searchDrawerChanged(open: true)
     setSearchDrawer(open: true)
   }
   @objc private func toggleSearchDrawer() {
     if searchDrawerOpen { closeSearchDrawer() } else { focusSearch() }
   }
   @objc private func closeSearchDrawer() {
-    window?.makeFirstResponder(canvas)
+    tandem?.searchDrawerChanged(open: false)
+    presentationWindow?.makeFirstResponder(canvas)
     setSearchDrawer(open: false)
   }
   private func setSearchDrawer(open: Bool) {
@@ -509,14 +783,23 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       searchPanel.isHidden = !searchDrawerOpen
     })
   }
-  func numberOfRows(in tableView: NSTableView) -> Int { searchHits.count }
+  func numberOfRows(in tableView: NSTableView) -> Int { combinedHits?.count ?? searchHits.count }
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
     let id = NSUserInterfaceItemIdentifier("search-result")
     let cell = tableView.makeView(withIdentifier: id, owner: self) as? SearchResultCell
       ?? SearchResultCell(frame: .zero)
     cell.identifier = id
-    let hit = searchHits[row]
-    cell.pageLabel.stringValue = "Page \(hit.page + 1)"
+    let hit = combinedHits?[row].hit ?? searchHits[row]
+    cell.pageLabel.stringValue = combinedHits.map { "\($0[row].name) · Page \(hit.page + 1)" } ?? "Page \(hit.page + 1)"
+    let both = combinedHits != nil && scopePicker.selectedSegment == 2
+    cell.paneLabel.isHidden = !both
+    if both, let result = combinedHits?[row] {
+      let side = result.document == 0 ? "Left" : "Right"
+      cell.pageLabel.stringValue = result.name
+      cell.paneLabel.font = AppSettings.shared.font(offset: -1)
+      cell.paneLabel.stringValue = "Page \(hit.page + 1) • \(side) Pane"
+    }
+    cell.pageLabel.lineBreakMode = .byTruncatingMiddle
     cell.pageLabel.font = AppSettings.shared.font(weight: .medium)
     let preview = NSMutableAttributedString(string: hit.context, attributes: [
       .font: AppSettings.shared.font(offset: -2), .foregroundColor: NSColor.secondaryLabelColor,
@@ -529,10 +812,18 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       ], range: hit.contextMatch)
     }
     cell.contextLabel.attributedStringValue = preview
+    cell.contextLabel.maximumNumberOfLines = 2
+    cell.contextLabel.lineBreakMode = .byTruncatingTail
     cell.toolTip = hit.context
     return cell
   }
   @objc private func selectSearchResult() {
+    if let rows = combinedHits, rows.indices.contains(searchResults.selectedRow) {
+      selectedHit = searchResults.selectedRow
+      updateMatchLabel()
+      tandem?.showSearchResult(rows[selectedHit])
+      return
+    }
     guard searchHits.indices.contains(searchResults.selectedRow) else { return }
     selectedHit = searchResults.selectedRow
     showSearchHit()
@@ -560,10 +851,23 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     fitPicker.target = self
     fitPicker.action = #selector(fitChanged)
     fitPicker.bezelStyle = .texturedRounded
-    let stack = NSStackView(views: [
+    pageFlowPicker.addItems(withTitles: ["Single", "Continuous"])
+    pageFlowPicker.target = self; pageFlowPicker.action = #selector(pageFlowChanged(_:))
+    pageFlowPicker.bezelStyle = .texturedRounded; pageFlowPicker.setAccessibilityLabel("Page flow")
+    facingButton.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Facing Pages")
+    facingButton.setButtonType(.pushOnPushOff); facingButton.bezelStyle = .texturedRounded
+    facingButton.target = self; facingButton.action = #selector(toggleFacingPages(_:))
+    facingButton.toolTip = "Facing Pages"; facingButton.setAccessibilityLabel("Facing Pages")
+    facingButton.widthAnchor.constraint(equalToConstant: 30).isActive = true
+    facingButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
+    let zoomRow = NSStackView(views: [
       iconButton("minus.magnifyingglass", "Zoom Out", #selector(zoomOut)), zoomLabel,
       iconButton("plus.magnifyingglass", "Zoom In", #selector(zoomIn)), fitPicker,
     ])
+    let layoutRow = NSStackView(views: [pageFlowPicker, facingButton])
+    zoomRow.spacing = 6; layoutRow.spacing = 6
+    let stack = NSStackView(views: [zoomRow, layoutRow])
+    zoomControlsStack = stack
     stack.spacing = 6
     stack.translatesAutoresizingMaskIntoConstraints = false
     zoomPanel.addSubview(stack)
@@ -586,10 +890,20 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   }
   func showZoomControls(_ visible: Bool) {
     guard info != nil else { return }
+    if !zoomPanel.isHidden && zoomPanel.alphaValue == (visible ? 1 : 0) { return }
     zoomPanel.isHidden = false
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0.15
       zoomPanel.animator().alphaValue = visible ? 1 : 0
+    }
+  }
+  private func layoutZoomControls() {
+    guard let stack = zoomControlsStack else { return }
+    let width = stack.arrangedSubviews.reduce(CGFloat(20) + stack.spacing) { $0 + $1.fittingSize.width }
+    let orientation: NSUserInterfaceLayoutOrientation = width > readerSurface.bounds.width - 40 ? .vertical : .horizontal
+    if stack.orientation != orientation {
+      stack.orientation = orientation
+      stack.alignment = orientation == .vertical ? .leading : .centerY
     }
   }
   private func sizePageField() {
@@ -613,36 +927,48 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     resultLabel.font = settings.font(offset: -1)
     zoomLabel.font = settings.font(offset: -1, weight: .medium)
     fitPicker.font = settings.font(offset: -1)
+    pageFlowPicker.font = settings.font(offset: -1)
+    layoutZoomControls()
     outline.rowHeight = ceil(settings.font().ascender - settings.font().descender + 14)
-    searchResults.rowHeight = settings.fontSize * 3 + 33
+    updateSearchHeight()
     window?.tab.attributedTitle = NSAttributedString(
-      string: window?.title ?? "Ludicrous PDF", attributes: [.font: settings.font(offset: 1, weight: .medium)])
+      string: window?.title ?? AppIdentity.name, attributes: [.font: settings.font(offset: 1, weight: .medium)])
     outline.reloadData()
     searchResults.reloadData()
   }
   @objc func openDocument(_ sender: Any? = nil) {
+    if let tandem, tandem.isSettingUp { tandem.choosePDF(in: self); return }
     let panel = NSOpenPanel()
-    panel.allowedContentTypes = [.pdf]
+    panel.allowedContentTypes = [.pdf,
+      UTType(exportedAs: "dev.3digit.ludicrouspdf.tandem", conformingTo: .json),
+      UTType(exportedAs: "dev.3digit.ludicrouspdf.tandempdf", conformingTo: .package)]
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = true
-    panel.beginSheetModal(for: window!) { [weak self] answer in
+    panel.beginSheetModal(for: presentationWindow!) { [weak self] answer in
       if answer == .OK { self?.onOpenURLs?(panel.urls) }
     }
   }
   func open(_ url: URL) { confirmCanLeave { [weak self] in self?.load(url) } }
   private func load(_ url: URL, password: String? = nil) {
+    openingURL = url
     isOpening = true
     spinner.startAnimation(nil)
     canvas.interactionEnabled = false
     engine.open(url, password: password) { [weak self] result in
       guard let self else { return }
       isOpening = false
+      openingURL = nil
       switch result {
       case .success(let document):
         info = document
+        pageLayout = PDFPageLayout(); pageLayout.count = document.pages
+        pageLayout.mode = pageMode
+        clearPageCache()
         searchField.isEnabled = true
         caseButton.isEnabled = true
         currentPage = 0
+        backPages.removeAll()
+        forwardPages.removeAll()
         titleLabel.stringValue = url.lastPathComponent
         titleLabel.toolTip = url.path
         window?.title = url.lastPathComponent
@@ -674,6 +1000,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
         }
         if isSelectedTab {
           go(to: 0)
+          if let window, !(window.firstResponder is NSText), canvas.window === window { window.makeFirstResponder(canvas) }
         } else {
           engine.setActive(false)
           engineActive = false
@@ -682,12 +1009,14 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
         }
         showZoomControls(true)
         onDocumentOpened?(url)
+        tandemReady?()
       case .failure(let error):
         spinner.stopAnimation(nil)
         canvas.interactionEnabled = info != nil
         if (error as NSError).code == 4 {
           askPassword(url)
         } else {
+          if tandem == nil { tandemReady = nil }
           showError(error.localizedDescription)
         }
       }
@@ -701,14 +1030,37 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     alert.addButton(withTitle: "Cancel")
     let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
     alert.accessoryView = field
-    alert.beginSheetModal(for: window!) { [weak self] answer in
+    alert.beginSheetModal(for: presentationWindow!) { [weak self] answer in
       if answer == .alertFirstButtonReturn { self?.load(url, password: field.stringValue) }
+      else if self?.tandem == nil { self?.tandemReady = nil }
     }
     alert.window.initialFirstResponder = field
   }
-  func go(to page: Int) {
+  @objc func historyBack(_ sender: Any?) {
+    guard let page = backPages.popLast() else { return }
+    forwardPages.append(currentPage)
+    go(to: page, recordHistory: false)
+  }
+  @objc func historyForward(_ sender: Any?) {
+    guard let page = forwardPages.popLast() else { return }
+    backPages.append(currentPage)
+    go(to: page, recordHistory: false)
+  }
+  func go(to page: Int, recordHistory: Bool = true) {
     guard let info, page >= 0, page < info.pages else { return }
+    canvas.cancelContextMenu(); canvas.annotations = []; canvas.selectedAnnotation = nil
+    engine.cancelLocation()
+    if currentPage != page {
+      if recordHistory {
+        if backPages.count == 256 { backPages.removeFirst() }
+        backPages.append(currentPage)
+        forwardPages.removeAll()
+      }
+      canvas.passage = nil; canvas.selectionRects = []; engine.clearSelection()
+    }
+    if pageMode != .single { exchangeActiveImage(to: page) }
     currentPage = page
+    canvas.activePage = page
     pageField.stringValue = String(page + 1)
     sizePageField()
     canvas.searchRects = []
@@ -721,44 +1073,74 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       guard let self, generation == layoutGeneration else { return }
       logicalPageSize = size
       canvas.pageSize = size
-      canvas.image = nil
+      pageLayout.sizes[page] = size
+      if page == 0 { pageLayout.estimate = size }
+      if pageMode == .single { canvas.image = nil }
       layoutPage()
-      scroll.contentView.scroll(to: .zero)
+      let target = pageMode == .single ? CGRect.zero : pageLayout.frames[page]
+      let origin = pageMode == .single ? CGPoint.zero : CGPoint(
+        x: min(max(0, canvas.bounds.width - scroll.contentSize.width), max(0, target.minX - 24)),
+        y: min(max(0, canvas.bounds.height - scroll.contentSize.height), max(0, target.minY - 24)))
+      changingPageGeometry = true
+      scroll.contentView.scroll(to: origin)
       scroll.reflectScrolledClipView(scroll.contentView)
+      changingPageGeometry = false
       render()
     }
   }
   private func layoutPage() {
+    layoutZoomControls()
     let viewport = scroll.contentSize
+    // Reserve legacy scrollbar space even while it is auto-hidden. Fitting
+    // against the changing clip-view size otherwise oscillates at thresholds.
+    let gutter = scroll.scrollerStyle == .legacy
+      ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    let fitViewport = CGSize(width: scroll.bounds.width - gutter, height: scroll.bounds.height - gutter)
     guard logicalPageSize.width > 0, logicalPageSize.height > 0 else { return }
-    if fit == .width { zoom = max(0.1, (viewport.width - 48) / logicalPageSize.width) }
+    let spread = pageMode.isFacing ? pageLayout.spreadSize(currentPage) : logicalPageSize
+    let gap: CGFloat = pageMode.isFacing && currentPage / 2 * 2 + 1 < pageLayout.count ? 16 : 0
+    if fit == .width { zoom = max(0.1, (fitViewport.width - 48 - gap) / spread.width) }
     if fit == .page {
       zoom = max(
         0.1,
         min(
-          (viewport.width - 48) / logicalPageSize.width,
-          (viewport.height - 48) / logicalPageSize.height))
+          (fitViewport.width - 48 - gap) / spread.width,
+          (fitViewport.height - 48) / spread.height))
     }
     zoom = min(zoom, 5)
     canvas.zoom = zoom
-    canvas.resize(in: viewport)
+    changingPageGeometry = true
+    if pageMode == .single {
+      canvas.pageFrames = [:]; canvas.resize(in: viewport)
+    } else {
+      pageLayout.mode = pageMode
+      pageLayout.arrange(page: currentPage, zoom: zoom, viewport: viewport)
+      canvas.setFrameSize(pageLayout.contentSize)
+      displayPageFrames()
+    }
+    changingPageGeometry = false
     zoomLabel.stringValue = "\(Int(zoom*100))%"
   }
   private func render() {
     guard info != nil, engineActive, isSelectedTab else { return }
-    let backing = window?.backingScaleFactor ?? 2
+    let backing = presentationWindow?.backingScaleFactor ?? 2
     var scale = zoom * backing
     let area = logicalPageSize.width * logicalPageSize.height * scale * scale
-    if area > 24_000_000 { scale *= sqrt(24_000_000 / area) }
+    let budget = pageMode == .single ? renderPixelBudget : renderPixelBudget / CGFloat(max(1, wantedPages().count))
+    if area > budget { scale *= sqrt(budget / area) }
     scale = min(scale, 15_000 / max(logicalPageSize.width, logicalPageSize.height))
-    canvas.interactionEnabled = false
+    awaitingPageFrame = true
+    canvas.interactionEnabled = !exportLocked && canvas.image != nil
     spinner.startAnimation(nil)
     engine.render(
       page: currentPage,
       pixels: CGSize(
-        width: ceil(logicalPageSize.width * scale), height: ceil(logicalPageSize.height * scale)))
+        width: max(1, floor(logicalPageSize.width * scale)), height: max(1, floor(logicalPageSize.height * scale))))
   }
   @objc private func viewportChanged() {
+    let size = scroll.bounds.size
+    guard size != lastViewportSize else { return }
+    lastViewportSize = size
     resizeWork?.cancel()
     let work = DispatchWorkItem { [weak self] in
       guard let self, info != nil, engineActive, isSelectedTab else { return }
@@ -771,32 +1153,36 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private func setDirty(_ dirty: Bool) {
     isDirty = dirty
     window?.isDocumentEdited = dirty
+    tandem?.updateHeaders()
   }
-  @objc func previousPage(_ sender: Any? = nil) { go(to: currentPage - 1) }
-  @objc func nextPage(_ sender: Any? = nil) { go(to: currentPage + 1) }
+  @objc func previousPage(_ sender: Any? = nil) {
+    let r = tandem?.activeReader ?? self
+    let page = r.pageMode.adjacentPage(to: r.currentPage, forward: false)
+    if page != r.currentPage { r.go(to: page) }
+  }
+  @objc func nextPage(_ sender: Any? = nil) {
+    let r = tandem?.activeReader ?? self
+    r.go(to: r.pageMode.adjacentPage(to: r.currentPage, forward: true))
+  }
   @objc private func pageEntered() {
+    if let tandem, tandem.activeReader !== self {
+      if let page = Int(pageField.stringValue) { tandem.activeReader.go(to: page - 1) }
+      tandem.updateHeaders(); presentationWindow?.makeFirstResponder(tandem.activeReader.canvas); return
+    }
     if let page = Int(pageField.stringValue) { go(to: page - 1) }
     pageField.stringValue = String(currentPage + 1)
     sizePageField()
-    window?.makeFirstResponder(canvas)
+    presentationWindow?.makeFirstResponder(canvas)
   }
   @objc func focusPage(_ sender: Any? = nil) {
-    window?.makeFirstResponder(pageField)
+    presentationWindow?.makeFirstResponder(pageField)
     pageField.selectText(nil)
   }
   @objc func zoomIn(_ sender: Any? = nil) {
-    fit = .manual
-    fitPicker.selectItem(at: 3)
-    zoom = min(5, zoom * 1.2)
-    layoutPage()
-    render()
+    gestureZoom(1.2, at: CGPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), ended: true)
   }
   @objc func zoomOut(_ sender: Any? = nil) {
-    fit = .manual
-    fitPicker.selectItem(at: 3)
-    zoom = max(0.15, zoom / 1.2)
-    layoutPage()
-    render()
+    gestureZoom(1 / 1.2, at: CGPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), ended: true)
   }
   @objc func fitPage(_ sender: Any? = nil) {
     fit = .page
@@ -823,6 +1209,11 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private func rotate(by turns: Int) {
     guard info != nil else { return }
     rotationTurns = (rotationTurns + turns + 4) % 4
+    clearPageCache()
+    if abs(turns) % 2 == 1 {
+      pageLayout.sizes = pageLayout.sizes.mapValues { CGSize(width: $0.height, height: $0.width) }
+      pageLayout.estimate = CGSize(width: pageLayout.estimate.height, height: pageLayout.estimate.width)
+    }
     engine.rotate(to: rotationTurns)
     go(to: currentPage)
   }
@@ -839,11 +1230,14 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     viewportChanged()
   }
   private var isSelectedTab: Bool {
-    guard let window, let group = window.tabGroup else { return true }
+    guard presentationVisible else { return false }
+    guard let window = embeddedHost?.window ?? window, let group = window.tabGroup else { return true }
     return group.selectedWindow === window
   }
   func windowDidBecomeKey(_ notification: Notification) {
     onActivated?()
+    if tandem?.workspace.layout == .windows { tandem?.activate(self) }
+    tandem?.hostVisibilityChanged()
     guard isSelectedTab else { return }
     if !engineActive {
       engineActive = true
@@ -858,23 +1252,35 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
         if !searchField.stringValue.isEmpty && !searchComplete { beginSearch() }
       }
     }
+    tandem?.hostVisibilityChanged()
   }
   func windowDidResignKey(_ notification: Notification) {
+    if let tandem { DispatchQueue.main.async { tandem.hostVisibilityChanged() }; return }
     DispatchQueue.main.async { [weak self] in
       guard let self, !isSelectedTab else { return }
       engineActive = false
       resizeWork?.cancel()
       searchWork?.cancel()
       engine.setActive(false)
+      clearPageCache(); zoomWork?.cancel(); zooming = false
       canvas.image = nil
       canvas.interactionEnabled = false
+      tandem?.hostVisibilityChanged()
     }
   }
   func windowWillClose(_ notification: Notification) {
-    timer?.invalidate()
+    isClosing = true
+    tandem?.readerClosed(self)
     resizeWork?.cancel()
     searchWork?.cancel()
+    clearPageCache(); zoomWork?.cancel(); canvas.image = nil
     engine.shutdown { [self] in onClosed?(self) }
+  }
+  func windowDidMiniaturize(_ notification: Notification) {
+    if let tandem { tandem.hostVisibilityChanged() } else { setPresentationVisible(false) }
+  }
+  func windowDidDeminiaturize(_ notification: Notification) {
+    if let tandem { tandem.hostVisibilityChanged() } else { setPresentationVisible(true) }
   }
   func controlTextDidChange(_ notification: Notification) {
     if notification.object as? NSTextField === pageField {
@@ -882,6 +1288,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       return
     }
     guard notification.object as? NSSearchField === searchField else { return }
+    if let tandem, !tandem.isSettingUp { tandem.cancelSearchWork(); combinedHits = [] }
     engine.cancelSearch()
     searchWork?.cancel()
     searchHits = []
@@ -898,8 +1305,12 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
   }
   @objc func focusSearch(_ sender: Any? = nil) {
+    if let tandem, tandem.activeReader !== self {
+      tandem.activeReader.focusSearch(sender); return
+    }
+    if let tandem, !tandem.isSettingUp { tandem.presentSearch(in: self) }
     revealSearchPanel()
-    window?.makeFirstResponder(searchField)
+    presentationWindow?.makeFirstResponder(searchField)
     searchField.selectText(nil)
   }
   @objc private func searchSubmitted() {
@@ -908,15 +1319,24 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     }
   }
   @objc private func caseChanged() { beginSearch() }
-  func search(_ query: String, matchCase: Bool = false, completion: (() -> Void)? = nil) {
+  func search(_ query: String, matchCase: Bool = false, scope: Int? = nil, completion: (() -> Void)? = nil) {
     revealSearchPanel()
     searchField.stringValue = query
-    window?.makeFirstResponder(searchField)
+    presentationWindow?.makeFirstResponder(searchField)
     caseButton.state = matchCase ? .on : .off
+    if let scope { scopePicker.selectedSegment = scope }
     searchCompletion = completion
     beginSearch()
   }
   private func beginSearch() {
+    if let tandem, !tandem.isSettingUp {
+      tandem.search(query: searchField.stringValue, matchCase: caseButton.state == .on,
+        scope: scopePicker.selectedSegment, panel: self)
+      return
+    }
+    beginLocalSearch()
+  }
+  private func beginLocalSearch() {
     engine.cancelSearch()
     searchHits = []
     selectedHit = -1
@@ -942,6 +1362,11 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     searchResults.reloadData()
     searchComplete = update.complete
     searchLimited = update.limited
+    if let scopedUpdate {
+      refreshHighlights(scrollToActive: false)
+      scopedUpdate(update)
+      return
+    }
     resultLabel.toolTip = "\(update.scanned) of \(update.pages) pages searched"
     if selectedHit < 0 && !searchHits.isEmpty {
       selectedHit = 0
@@ -956,26 +1381,33 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     }
   }
   private func updateMatchLabel() {
-    previousResult.isEnabled = !searchHits.isEmpty
-    nextResult.isEnabled = !searchHits.isEmpty
-    if searchHits.indices.contains(selectedHit) {
+    let count = combinedHits?.count ?? searchHits.count
+    previousResult.isEnabled = count > 0
+    nextResult.isEnabled = count > 0
+    if (0..<count).contains(selectedHit) {
       searchResults.selectRowIndexes(IndexSet(integer: selectedHit), byExtendingSelection: false)
       searchResults.scrollRowToVisible(selectedHit)
     }
-    if searchHits.isEmpty {
+    if count == 0 {
       resultLabel.stringValue =
         searchComplete ? (searchField.stringValue.isEmpty ? "" : "No results") : "Searching…"
     } else {
       resultLabel.stringValue =
-        "\(selectedHit+1)/\(searchHits.count)" + (searchLimited ? "+" : searchComplete ? "" : "…")
+        "\(selectedHit+1)/\(count)" + (searchLimited ? "+" : searchComplete ? "" : "…")
     }
   }
   @objc func nextMatch(_ sender: Any? = nil) {
+    if let rows = combinedHits, !rows.isEmpty {
+      selectedHit = (selectedHit + 1) % rows.count; updateMatchLabel(); tandem?.showSearchResult(rows[selectedHit]); return
+    }
     guard !searchHits.isEmpty else { return }
     selectedHit = (selectedHit + 1) % searchHits.count
     showSearchHit()
   }
   @objc func previousMatch(_ sender: Any? = nil) {
+    if let rows = combinedHits, !rows.isEmpty {
+      selectedHit = (selectedHit - 1 + rows.count) % rows.count; updateMatchLabel(); tandem?.showSearchResult(rows[selectedHit]); return
+    }
     guard !searchHits.isEmpty else { return }
     selectedHit = (selectedHit - 1 + searchHits.count) % searchHits.count
     showSearchHit()
@@ -1013,6 +1445,20 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     }
   }
   func validateCommand(_ action: String, item: NSMenuItem) -> Bool {
+    if action == "historyBack:" { return !backPages.isEmpty }
+    if action == "historyForward:" { return !forwardPages.isEmpty }
+    if action == "singlePageMode:" { item.state = pageMode.isContinuous ? .off : .on }
+    if action == "continuousPageMode:" { item.state = pageMode.isContinuous ? .on : .off }
+    if action == "toggleFacingPages:" { item.state = pageMode.isFacing ? .on : .off }
+    let highlightable = selectedPassage.map { !$0.rects.isEmpty && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+    if action == "highlightSelection:" { return highlightable && canvas.editingState.canAnnotate }
+    if action == "annotateSelection:" { return (highlightable && canvas.editingState.canAnnotate) || (selectedPassage == nil && tandem?.isSettingUp == false) }
+    if action == "editSelectedAnnotation:" || action == "deleteSelectedAnnotation:" { return canvas.selectedAnnotation?.editable == true }
+    if action == "searchSelection:" { return selectedPassage?.text.isEmpty == false }
+    if action == "searchInBrowser:" {
+      return (selectedPassage?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false && canvas.editingState.canCopyDocument) || canvas.editingState.copyable
+    }
+    if action == "copyPageText:" { return canvas.editingState.canCopyDocument && canvas.editingState.loaded }
     if action == "toggleSidebar:" {
       item.state = sidebar.isHidden ? .off : .on
       return true
@@ -1033,6 +1479,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     reloadSidebar()
   }
   @objc func addBookmark(_ sender: Any? = nil) {
+    if let tandem, tandem.activeReader !== self { tandem.activeReader.addBookmark(sender); return }
     guard info != nil else { return }
     let alert = NSAlert()
     alert.messageText = "Add Bookmark"
@@ -1041,7 +1488,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
     field.stringValue = "Page \(currentPage+1)"
     alert.accessoryView = field
-    alert.beginSheetModal(for: window!) { [weak self] response in
+    alert.beginSheetModal(for: presentationWindow!) { [weak self] response in
       guard let self, response == .alertFirstButtonReturn else { return }
       bookmarks.append(
         SavedBookmark(
@@ -1060,7 +1507,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   }
   @objc private func renameBookmark() {
     let row = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
-    guard sidebarTabs.selectedSegment == 1, bookmarks.indices.contains(row), let window else { return }
+    guard sidebarTabs.selectedSegment == 1, bookmarks.indices.contains(row), let window = presentationWindow else { return }
     let bookmark = bookmarks[row]
     let alert = NSAlert()
     alert.messageText = "Rename Bookmark"
@@ -1145,7 +1592,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     cell.toolTip = node.title + (node.page >= 0 ? " — Page \(node.page+1)" : "")
     return cell
   }
-  @objc func saveDocument(_ sender: Any? = nil) { saveCopy() }
+  @objc func saveDocument(_ sender: Any? = nil) { (tandem?.activeReader ?? self).saveCopy() }
   private func saveCopy(completion: (() -> Void)? = nil, cancelled: (() -> Void)? = nil) {
     guard let info else { return }
     let panel = NSSavePanel()
@@ -1153,7 +1600,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     panel.nameFieldStringValue =
       info.url.deletingPathExtension().lastPathComponent + " - edited.pdf"
     panel.title = "Save a Copy"
-    panel.beginSheetModal(for: window!) { [weak self] response in
+    panel.beginSheetModal(for: presentationWindow!) { [weak self] response in
       guard let self, response == .OK, let url = panel.url else {
         cancelled?()
         return
@@ -1183,14 +1630,15 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       completion()
       return
     }
-    window?.makeKeyAndOrderFront(nil)
+    tandem?.activate(self)
+    presentationWindow?.makeKeyAndOrderFront(nil)
     let alert = NSAlert()
     alert.messageText = "Save changes?"
-    alert.informativeText = "Unsaved changes will be lost."
+    alert.informativeText = "\(info?.url.lastPathComponent ?? "This PDF") has unsaved changes."
     alert.addButton(withTitle: "Save Copy…")
     alert.addButton(withTitle: "Discard Changes")
     alert.addButton(withTitle: "Cancel")
-    alert.beginSheetModal(for: window!) { [weak self] response in
+    alert.beginSheetModal(for: presentationWindow!) { [weak self] response in
       guard let self else { return }
       if response == .alertFirstButtonReturn {
         saveCopy(completion: completion, cancelled: cancelled)
@@ -1204,6 +1652,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if suppressClose { return true }
+    if let tandem { tandem.closeWorkspace(); return false }
     confirmCanLeave { [weak self] in
       self?.suppressClose = true
       self?.window?.performClose(nil)
@@ -1220,7 +1669,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     alert.informativeText = url.absoluteString
     alert.addButton(withTitle: "Open Link")
     alert.addButton(withTitle: "Cancel")
-    alert.beginSheetModal(for: window!) { response in
+    alert.beginSheetModal(for: presentationWindow!) { response in
       if response == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
     }
   }
@@ -1228,7 +1677,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     spinner.stopAnimation(nil)
     let alert = NSAlert()
     alert.messageText = text
-    alert.beginSheetModal(for: window!)
+    alert.beginSheetModal(for: presentationWindow!)
   }
   func snapshot(to url: URL) throws {
     guard let view = window?.contentView?.superview,
@@ -1236,5 +1685,352 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     else { return }
     view.cacheDisplay(in: view.bounds, to: rep)
     if let data = rep.representation(using: .png, properties: [:]) { try data.write(to: url) }
+  }
+}
+
+extension ReaderWindow {
+  @objc private func scopeChanged() { beginSearch() }
+  @objc private func rememberTandemPosition() {
+    tandem?.scheduleSave()
+    guard !changingPageGeometry, !zooming, pageMode != .single else { return }
+    displayPageFrames()
+    let wanted = Set(wantedPages())
+    if !previewInFlight.isSubset(of: wanted) { engine.cancelPreviews(); previewInFlight = [] }
+    for page in Array(canvas.pageImages.keys) where !wanted.contains(page) {
+      canvas.pageImages.removeValue(forKey: page); cachedPixels.removeValue(forKey: page)
+    }
+    previewWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in self?.updatePageViewport() }
+    previewWork = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+  }
+  func capturePosition() -> TandemPosition {
+    TandemPosition(page: currentPage, zoom: Double(zoom),
+      fit: fit == .width ? "width" : fit == .page ? "page" : "actual",
+      scrollX: scroll.contentView.bounds.minX / max(1, canvas.bounds.width),
+      scrollY: scroll.contentView.bounds.minY / max(1, canvas.bounds.height), rotation: rotationTurns,
+      pageMode: pageMode.rawValue,
+      pageOffsetX: (scroll.contentView.bounds.minX - canvas.pageRect.minX) / max(1, canvas.pageRect.width),
+      pageOffsetY: (scroll.contentView.bounds.minY - canvas.pageRect.minY) / max(1, canvas.pageRect.height))
+  }
+  func restorePosition(_ position: TandemPosition) {
+    clearPageCache()
+    pageMode = position.pageMode.flatMap(PDFPageMode.init(rawValue:)) ?? .single
+    pageLayout.mode = pageMode
+    pageFlowPicker.selectItem(at: pageMode.isContinuous ? 1 : 0); facingButton.state = pageMode.isFacing ? .on : .off
+    rotationTurns = position.rotation
+    engine.rotate(to: rotationTurns)
+    zoom = position.zoom
+    fit = position.fit == "width" ? .width : position.fit == "page" ? .page : .manual
+    fitPicker.selectItem(at: fit == .width ? 0 : fit == .page ? 1 : zoom == 1 ? 2 : 3)
+    pendingPosition = position
+    go(to: min(position.page, max(0, (info?.pages ?? 1) - 1)))
+  }
+  func setPresentationVisible(_ visible: Bool) {
+    presentationVisible = visible
+    guard engineActive != visible else { return }
+    engineActive = visible
+    resizeWork?.cancel()
+    engine.setActive(visible, cancelSearch: tandem == nil)
+    if visible, info != nil {
+      // Suspending releases PDFium's page, so reload it on the next visible frame.
+      go(to: currentPage)
+    } else if !visible {
+      clearPageCache(); zoomWork?.cancel(); zooming = false
+      canvas.image = nil
+      canvas.interactionEnabled = false
+    }
+  }
+  func updatePairControls() {
+    let paired = tandem?.isSettingUp == false
+    canvas.pairReader = paired ? self : nil
+    canvas.hasPartner = paired
+    scopePicker.isHidden = !paired
+  }
+  func configureTandem(_ session: TandemSession?) {
+    tandem = session
+    if let toolbar = window?.toolbar {
+      if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier.rawValue == "pair" }) {
+        if session != nil { toolbar.removeItem(at: index) }
+      } else if session == nil, let page = toolbar.items.firstIndex(where: { $0.itemIdentifier.rawValue == "page" }) {
+        toolbar.insertItem(withItemIdentifier: .init("pair"), at: page)
+      }
+    }
+    linkTools.removeFromSuperview()
+    if session != nil {
+      readerSurface.addSubview(linkTools, positioned: .below, relativeTo: searchPanel)
+      linkTools.reader = self
+      linkTools.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        linkTools.topAnchor.constraint(equalTo: readerSurface.topAnchor),
+        linkTools.bottomAnchor.constraint(equalTo: readerSurface.bottomAnchor),
+        linkTools.leadingAnchor.constraint(equalTo: readerSurface.leadingAnchor),
+        linkTools.trailingAnchor.constraint(equalTo: readerSurface.trailingAnchor)
+      ])
+    }
+    canvas.dismissActions()
+    updatePairControls()
+    renderPixelBudget = session == nil ? 24_000_000 : 12_000_000
+    tandemOffer.isHidden = true
+    if session == nil {
+      engine.cancelSearch()
+      combinedHits = nil; scopedUpdate = nil; canvas.marks = []
+      countLabel.isHidden = info == nil
+      if info == nil { titleLabel.stringValue = AppIdentity.name; window?.title = AppIdentity.name }
+      if let name = info?.url.lastPathComponent {
+        titleLabel.stringValue = name; window?.title = name
+        window?.tab.attributedTitle = NSAttributedString(string: name, attributes: [.font: AppSettings.shared.font(offset: 1, weight: .medium)])
+      }
+    }
+  }
+  func takeContent() -> NSView {
+    split.removeFromSuperview()
+    split.translatesAutoresizingMaskIntoConstraints = true
+    split.autoresizingMask = [.width, .height]
+    return split
+  }
+  func restoreContent() {
+    guard let window, let content = window.contentView else { return }
+    split.removeFromSuperview()
+    content.addSubview(split)
+    split.translatesAutoresizingMaskIntoConstraints = false
+    let guide = window.contentLayoutGuide as! NSLayoutGuide
+    NSLayoutConstraint.activate([
+      split.topAnchor.constraint(equalTo: guide.topAnchor),
+      split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+      split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+      split.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+    ])
+    content.layoutSubtreeIfNeeded()
+  }
+  func setContentsVisible(_ value: Bool) { sidebar.isHidden = !value; split.adjustSubviews() }
+  func resumeAfterLayout() {
+    resizeWork?.cancel()
+    guard presentationVisible else { return }
+    layoutPage(); render()
+  }
+  func showSuggestedTandem(_ name: String, prompt: Bool, open: @escaping () -> Void) {
+    guard tandem == nil else { return }
+    openSuggestedTandem = open
+    tandemOffer.title = "Open with \(name)"
+    tandemOffer.target = self; tandemOffer.action = #selector(openSuggestion)
+    tandemOffer.bezelStyle = .rounded
+    tandemOffer.translatesAutoresizingMaskIntoConstraints = false
+    tandemOffer.lineBreakMode = .byTruncatingMiddle
+    if tandemOffer.superview == nil {
+      readerSurface.addSubview(tandemOffer)
+      NSLayoutConstraint.activate([
+        tandemOffer.topAnchor.constraint(equalTo: readerSurface.topAnchor, constant: 12),
+        tandemOffer.leadingAnchor.constraint(equalTo: readerSurface.leadingAnchor, constant: 20),
+        tandemOffer.widthAnchor.constraint(lessThanOrEqualToConstant: 330),
+      ])
+    }
+    tandemOffer.isHidden = false
+    guard prompt, let window, window.isKeyWindow, window.attachedSheet == nil,
+      !CommandLine.arguments.contains("--snapshot") else { return }
+    let alert = NSAlert()
+    alert.messageText = "Open in Tandem?"
+    alert.informativeText = "This PDF is paired with " + name + "."
+    alert.addButton(withTitle: "Open Tandem")
+    alert.addButton(withTitle: "This PDF Only")
+    let original = info?.url
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard let self, info?.url == original, tandem == nil else { return }
+      tandemOffer.isHidden = true
+      if response == .alertFirstButtonReturn { open() }
+    }
+  }
+  @objc private func openSuggestion() { openSuggestedTandem?() }
+  func anchor(document id: UUID) -> PassageAnchor {
+    if let passage = selectedPassage {
+      return PassageAnchor(document: id, page: passage.page, start: passage.start, length: passage.length,
+        quote: String(passage.text.prefix(2000)), rects: passage.rects)
+    }
+    return PassageAnchor(document: id, page: currentPage, start: 0, length: 0, quote: "", rects: [])
+  }
+  func closeWithoutPrompt() { suppressClose = true; window?.performClose(nil) }
+  func closeFocusedSearch(in window: NSWindow) -> Bool {
+    guard searchDrawerOpen, let responder = window.firstResponder,
+      searchField.currentEditor() === responder || (responder as? NSView)?.isDescendant(of: searchPanel) == true
+    else { return false }
+    closeSearchDrawer(); return true
+  }
+  func setScopedQuery(_ query: String, matchCase: Bool, update: @escaping (SearchUpdate) -> Void) {
+    scopedUpdate = update
+    searchField.stringValue = query; caseButton.state = matchCase ? .on : .off
+    beginLocalSearch()
+    if query.isEmpty { update(SearchUpdate(hits: [], scanned: 0, pages: info?.pages ?? 0, complete: true, limited: false)) }
+  }
+  func stopScopedSearch() { engine.cancelSearch(); scopedUpdate = nil }
+  private func updateSearchHeight() {
+    let both = tandem != nil && scopePicker.selectedSegment == 2
+    let height = AppSettings.shared.fontSize * (both ? 4 : 3) + (both ? 40 : 33)
+    if searchResults.rowHeight != height { searchResults.rowHeight = height }
+  }
+  func displayCombined(_ rows: [TandemSearchRow], complete: Bool, limited: Bool) {
+    let previous = combinedHits.flatMap { $0.indices.contains(selectedHit) ? $0[selectedHit].key : nil }
+    combinedHits = rows
+    updateSearchHeight()
+    searchComplete = complete; searchLimited = limited
+    selectedHit = previous.flatMap { key in rows.firstIndex { $0.key == key } } ?? (rows.isEmpty ? -1 : 0)
+    searchResults.reloadData(); updateMatchLabel()
+    if complete, let completion = searchCompletion { searchCompletion = nil; completion() }
+  }
+  func adoptSearch(query: String, matchCase: Bool, scope: Int) {
+    searchField.stringValue = query; caseButton.state = matchCase ? .on : .off; scopePicker.selectedSegment = scope
+    revealSearchPanel()
+  }
+  func finishSearchCompletion() { let completion = searchCompletion; searchCompletion = nil; completion?() }
+  func clearTextSelection() {
+    canvas.passage = nil; canvas.selectionRects = []; canvas.needsDisplay = true; engine.clearSelection()
+  }
+  func hideSearch() { closeSearchDrawer() }
+  func setExportLocked(_ value: Bool) {
+    exportLocked = value; canvas.interactionEnabled = !value && canvas.image != nil
+    engine.pauseTimers(value)
+  }
+  func resolveAndShow(_ anchor: PassageAnchor, resolved onResolved: ((PassageAnchor) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+    spinner.startAnimation(nil)
+    engine.locate(anchor) { [weak self] resolved in
+      guard let self else { return }
+      spinner.stopAnimation(nil)
+      if let found = resolved { showAnchor(found) { completion?(true) }; onResolved?(found); return }
+      completion?(false)
+      go(to: min(anchor.page, max(0, (info?.pages ?? 1) - 1)))
+      linkTools.showFallback()
+    }
+  }
+  func openSearch(scope: Int, query: String) {
+    scopePicker.selectedSegment = scope
+    revealSearchPanel(); searchField.stringValue = query
+    presentationWindow?.makeFirstResponder(searchField)
+    beginSearch()
+  }
+  func setPageControls(from reader: ReaderWindow) {
+    guard pageField.currentEditor() == nil else { return }
+    pageField.stringValue = String(reader.currentPage + 1)
+    countLabel.isHidden = reader.info == nil
+    countLabel.stringValue = "of \(reader.info?.pages ?? 0)"
+    sizePageField()
+  }
+  func setTandemTitle(_ title: String, activeName: String) {
+    let label = tandem?.activeReader.info == nil ? "Tandem" : "Tandem · \(activeName)"
+    if titleLabel.stringValue != label { titleLabel.stringValue = label }
+    if window?.title != title {
+      window?.title = title
+      window?.tab.attributedTitle = NSAttributedString(string: title, attributes: [.font: AppSettings.shared.font(offset: 1, weight: .medium)])
+    }
+  }
+  func showAnchor(_ anchor: PassageAnchor, completion: (() -> Void)? = nil) {
+    go(to: anchor.page)
+    let prior = onFirstFrame
+    onFirstFrame = { [weak self] in
+      prior?()
+      guard let self else { return }
+      engine.mapRects(anchor.rects, page: anchor.page) { [weak self] rects in
+        guard let self else { return }
+        canvas.activeSearchRects = rects; canvas.needsDisplay = true
+        if let rect = rects.first { canvas.scrollToVisible(canvas.rectForMatch(rect).insetBy(dx: -25, dy: -40)) }
+        completion?()
+      }
+    }
+  }
+  func showMarks(_ marks: [(UUID, PassageAnchor, Bool, Bool)]) {
+    let page = currentPage
+    let visible = marks.filter { $0.1.page == page }
+    let counts = visible.map { $0.1.rects.count }
+    engine.mapRects(visible.flatMap { $0.1.rects }, page: page) { [weak self] rects in
+      guard let self, currentPage == page else { return }
+      guard rects.count == counts.reduce(0, +) else { canvas.marks = []; return }
+      var cursor = 0
+      canvas.marks = zip(visible, counts).map { entry, count in
+        defer { cursor += count }
+        return (id: entry.0, rects: count == 0 ? [CGRect(x: 0.03, y: 0.03, width: 0, height: 0)] : Array(rects[cursor..<(cursor + count)]), linked: entry.2, fill: entry.3)
+      }
+      canvas.needsDisplay = true
+    }
+  }
+  @objc func highlightSelection(_ sender: Any? = nil) { passageAction("highlight") }
+  @objc func annotateSelection(_ sender: Any? = nil) { passageAction("note") }
+  @objc func copyPageText(_ sender: Any? = nil) { engine.copyPageText() }
+  @objc func searchSelection(_ sender: Any? = nil) { passageAction("searchThis") }
+  @objc func searchInBrowser(_ sender: Any? = nil) {
+    if let text = selectedPassage?.text, canvas.editingState.canCopyDocument {
+      if let url = BrowserSearch.url(for: text) { NSWorkspace.shared.open(url) }
+    } else if canvas.editingState.copyable {
+      engine.selectedText { text in if let url = BrowserSearch.url(for: text) { NSWorkspace.shared.open(url) } }
+    }
+  }
+  @objc func editSelectedAnnotation(_ sender: Any? = nil) { passageAction("editAnnotation") }
+  @objc func deleteSelectedAnnotation(_ sender: Any? = nil) { passageAction("deleteAnnotation") }
+  func passageAction(_ action: String) {
+    if action == "searchBrowser" { searchInBrowser(); return }
+    if action == "copyPage" { engine.copyPageText(); return }
+    if ["editAnnotation", "deleteAnnotation", "copyAnnotationNote"].contains(action), let annotation = canvas.selectedAnnotation {
+      if action == "deleteAnnotation" { canvas.clearTextSelection(nil) }
+      if let tandem, let id = UUID(uuidString: annotation.identifier), let mark = tandem.workspace.marks.first(where: { $0.id == id }) {
+        if action == "deleteAnnotation" { tandem.editMark(id: id, note: nil) }
+        else if action == "copyAnnotationNote" {
+          if !mark.note.isEmpty { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(mark.note, forType: .string) }
+        } else { editNote(title: "Edit Note", text: mark.note) { note in tandem.editMark(id: id, note: note) } }
+      } else if action == "deleteAnnotation" {
+        engine.updateAnnotation(annotation, note: nil) { [weak self] ok in if !ok { self?.showError("Couldn’t remove the annotation.") } }
+      } else {
+        engine.annotationNote(annotation) { [weak self] note in
+          guard let self else { return }
+          guard let note else { showError("Couldn’t read this note. It may have changed or be too large to edit."); return }
+          if action == "copyAnnotationNote" {
+            if !note.isEmpty { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(note, forType: .string) }
+          } else { editNote(title: "Edit Note", text: note) { [weak self] value in
+            self?.engine.updateAnnotation(annotation, note: value) { [weak self] ok in if !ok { self?.showError("Couldn’t update the annotation.") } }
+          } }
+        }
+      }
+      return
+    }
+    if let tandem, !tandem.isSettingUp {
+      tandem.activate(self)
+      if action.hasPrefix("mark:") { tandem.showMark(UUID(uuidString: String(action.dropFirst(5)))); return }
+      if action == "link" { tandem.beginLink(); return }
+      if action == "searchOther" || action == "searchBoth" || action == "searchThis" {
+        openSearch(scope: action == "searchOther" ? 1 : action == "searchBoth" ? 2 : 0,
+          query: String((selectedPassage?.text ?? "").prefix(512))); return
+      }
+      if action == "note" { tandem.addNote(); return }
+    }
+    guard let passage = selectedPassage else { return }
+    if action == "searchThis" { search(String(passage.text.prefix(512))); return }
+    if action == "highlight" {
+      addHighlight(passage, note: "")
+    } else if action == "note" {
+      editNote(title: "Add Note", text: "") { [weak self] note in
+        self?.addHighlight(passage, note: note)
+      }
+    }
+  }
+  private func addHighlight(_ passage: TextPassage, note: String) {
+    let id = UUID()
+    engine.highlight(passage, note: note, id: id) { [weak self] ok in
+      guard let self else { return }
+      if !ok { showError("Couldn’t add the highlight."); return }
+      canvas.passage = nil; canvas.selectionRects = []; engine.clearSelection()
+      canvas.selectedAnnotation = canvas.annotations.first { $0.identifier == id.uuidString }
+    }
+  }
+  func editNote(title: String, text: String, save: @escaping (String) -> Void) {
+    guard let window = presentationWindow else { return }
+    let alert = NSAlert(); alert.messageText = title
+    alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+    let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 150))
+    editor.isRichText = false; editor.font = AppSettings.shared.font(); editor.string = text
+    let scroll = NSScrollView(frame: editor.frame)
+    scroll.hasVerticalScroller = true; scroll.documentView = editor
+    editor.autoresizingMask = [.width]; editor.isVerticallyResizable = true
+    editor.textContainer?.widthTracksTextView = true
+    alert.accessoryView = scroll; alert.window.initialFirstResponder = editor
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard response == .alertFirstButtonReturn else { return }
+      guard editor.string.count <= 16000 else { self?.showError("Notes can contain up to 16,000 characters."); return }
+      save(editor.string)
+    }
   }
 }

@@ -18,7 +18,7 @@ if info['CFBundleShortVersionString'] != version:
 PY
 fi
 ./verify.sh
-./scripts/build-macos.sh
+LUDICROUS_ARCHS="arm64 x86_64" ./scripts/build-macos.sh --release
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/Info.plist)
 release_dir="$PWD/dist/releases/$version"
 mkdir -p "$release_dir"

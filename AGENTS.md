@@ -11,6 +11,12 @@ Performance, memory use, and CPU management are core product requirements. A slo
 
 See docs/DEVELOPMENT.md for the current profiling command and known performance gaps.
 
+# Verification scope
+
+Run checks related to the changed behavior. Reserve the full suite for core-level changes and release preflight; do not repeat unrelated checks after small follow-up edits. Use focused performance checks when rendering, selection, or document lifetime changes.
+
+For local feature/UI iterations use `./dev.sh` (native architecture, incremental debug compilation and packaging). Use `./scripts/build-macos.sh --release` for optimized performance measurements and universal deliverables. Do not rebuild both release architectures after every small edit. Profiling scripts reject debug apps to keep comparisons valid.
+
 # Highlight styling
 
 Use the shared pastel orange in `macos/Sources/LudicrousPDF/AppColors.swift` for app-defined highlights, including future features. Reuse `AppColors.highlight` for normal highlights and `AppColors.activeHighlight` for the current match; use `AppColors.highlightColor` for a matching outline. Avoid introducing unrelated highlight colors or duplicating color literals. Preserve native system focus and accessibility behavior.

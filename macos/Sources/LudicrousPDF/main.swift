@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
   private var readers: [ReaderWindow] = []
@@ -13,12 +14,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   private var switchTimes: [Double] = []
   private lazy var settingsWindow = SettingsWindow()
   private let updater = AppUpdater()
+  private var tandemSessions: [UUID: TandemSession] = [:]
+  private var tandemSmoke: TandemSmoke?
+  private var pageLayoutSmoke: PageLayoutSmoke?
+  private var editingSmoke: EditingSmoke?
   private var activeReader: ReaderWindow? {
-    (NSApp.keyWindow?.windowController as? ReaderWindow) ?? lastActive ?? readers.first
+    let reader = (NSApp.keyWindow?.windowController as? ReaderWindow) ?? lastActive ?? readers.first
+    return reader?.tandem?.activeReader ?? reader
   }
   private func makeReader() -> ReaderWindow {
     let reader = ReaderWindow()
     readers.append(reader)
+    reader.onOpenPair = { [weak self] in self?.pairTandem() }
     reader.onActivated = { [weak self, weak reader] in self?.lastActive = reader }
     reader.onOpenURLs = { [weak self, weak reader] urls in self?.openURLs(urls, relativeTo: reader)
     }
@@ -26,9 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       self?.openURLs(urls, relativeTo: reader, newTabs: true)
     }
     reader.onClosed = { [weak self] closed in self?.readers.removeAll { $0 === closed } }
-    reader.onDocumentOpened = { [weak self] url in
-      guard let self else { return }
+    reader.onDocumentOpened = { [weak self, weak reader] url in
+      guard let self, let reader else { return }
       recentDocuments.record(url)
+      if reader.tandem == nil && reader.tandemReady == nil { suggestTandem(for: reader, url: url) }
       if startupPending > 0 {
         startupPending -= 1
         if startupPending == 0 { runStartupActions() }
@@ -37,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     return reader
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if CommandLine.arguments.contains("--snapshot") { setbuf(stdout, nil) }
     if CommandLine.arguments.contains("--snapshot") {
       var preview: [String: Any] = [:]
       if let value = argument("--preview-appearance") { preview["LudicrousPDF.Settings.appearance"] = value }
@@ -52,11 +61,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     lastActive = reader
     buildMenu()
     reader.showWindow(nil)
-    updater.hasUnsavedDocuments = { [weak self] in self?.readers.contains(where: { $0.isDirty }) ?? false }
+    updater.hasUnsavedDocuments = { [weak self] in
+      guard let self else { return false }
+      return readers.contains(where: { $0.isDirty || $0.isOpening }) || tandemSessions.values.contains(where: { $0.isExporting })
+    }
     updater.start()
     NSApp.activate(ignoringOtherApps: true)
     let args = CommandLine.arguments
-    if args.contains("--tab-smoke") {
+    if args.contains("--tab-smoke") || args.contains("--tandem-performance") || args.contains("--tandem-smoke") || args.contains("--page-layout-smoke") {
       lastBeat = ProcessInfo.processInfo.systemUptime
       heartbeat = Timer.scheduledTimer(withTimeInterval: 0.025, repeats: true) { [weak self] _ in
         guard let self else { return }
@@ -93,12 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   private func openURLs(_ urls: [URL], relativeTo base: ReaderWindow? = nil, newTabs: Bool = false) {
     var anchor = base ?? activeReader
     for url in urls {
+      if ["tandem", "tandempdf"].contains(url.pathExtension.lowercased()) { importTandem(url, using: anchor); continue }
       let target: ReaderWindow
-      if !newTabs, let empty = readers.first(where: { $0.info == nil && !$0.isOpening }) {
+      if !newTabs, let empty = readers.first(where: { $0.info == nil && !$0.isOpening && $0.tandem == nil }) {
         target = empty
       } else {
         target = makeReader()
-        if let window = anchor?.window { window.addTabbedWindow(target.window!, ordered: .above) }
+        if let window = anchor?.presentationWindow { window.addTabbedWindow(target.window!, ordered: .above) }
       }
       target.isOpening = true
       target.showWindow(nil)
@@ -112,7 +125,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    let documents = readers.filter { $0.window?.isVisible == true || $0.info != nil }
+    if let busy = tandemSessions.values.first(where: { $0.isExporting }) {
+      busy.activeReader.showError("Wait for the Tandem export to finish before quitting."); return .terminateCancel
+    }
+    for session in tandemSessions.values { session.saveNow() }
+    let documents = readers.filter { !$0.isClosing && ($0.window?.isVisible == true || $0.info != nil) }
     guard !documents.isEmpty else { return .terminateNow }
     confirmQuit(documents, index: 0)
     return .terminateLater
@@ -123,14 +140,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       for reader in documents {
         reader.engine.shutdown {
           remaining -= 1
-          if remaining == 0 { NSApp.reply(toApplicationShouldTerminate: true) }
+          if remaining == 0 {
+            TandemStore.io.async { RunLoop.main.perform(inModes: [.default, .modalPanel, .eventTracking]) { NSApp.reply(toApplicationShouldTerminate: true) } }
+          }
         }
       }
       return
     }
     let reader = documents[index]
     // A closed tab already confirmed its edits and is tearing down its engine.
-    if reader.window?.isVisible == false && reader.window?.tabGroup == nil {
+    if reader.isClosing {
       confirmQuit(documents, index: index + 1)
       return
     }
@@ -168,15 +187,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       item.representedObject = NSStringFromSelector(action)
       menu.addItem(item)
     }
-    let app = menu("Ludicrous PDF")
-    add(app, "About Ludicrous PDF", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+    let app = menu(AppIdentity.name)
+    add(app, "About \(AppIdentity.name)", #selector(showAbout), target: self)
     app.addItem(.separator())
     add(app, "Settings…", #selector(showSettings), ",", target: self)
     add(app, "Check for Updates…", #selector(AppUpdater.checkForUpdates(_:)), target: updater)
     app.addItem(.separator())
-    add(app, "Hide Ludicrous PDF", #selector(NSApplication.hide(_:)), "h")
+    add(app, "Hide \(AppIdentity.name)", #selector(NSApplication.hide(_:)), "h")
     app.addItem(.separator())
-    add(app, "Quit Ludicrous PDF", #selector(NSApplication.terminate(_:)), "q")
+    add(app, "Quit \(AppIdentity.name)", #selector(NSApplication.terminate(_:)), "q")
     let file = menu("File")
     command(file, "Open…", #selector(ReaderWindow.openDocument(_:)), "o")
     add(file, "New Tab", #selector(newTab(_:)), "t", target: self)
@@ -190,13 +209,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     file.addItem(.separator())
     add(file, "Close Tab", #selector(NSWindow.performClose(_:)), "w")
     let edit = menu("Edit")
-    add(edit, "Undo", #selector(undo(_:)), "z", target: self)
-    add(edit, "Redo", #selector(redo(_:)), "z", [.command, .shift], target: self)
+    add(edit, "Undo", #selector(PageCanvas.undo(_:)), "z")
+    add(edit, "Redo", #selector(PageCanvas.redo(_:)), "z", [.command, .shift])
     edit.addItem(.separator())
     add(edit, "Cut", #selector(NSText.cut(_:)), "x")
     add(edit, "Copy", #selector(NSText.copy(_:)), "c")
     add(edit, "Paste", #selector(NSText.paste(_:)), "v")
+    add(edit, "Paste and Match Style", #selector(PageCanvas.pasteAsPlainText(_:)), "v", [.command, .option, .shift])
+    add(edit, "Delete", #selector(PageCanvas.delete(_:)))
+    edit.addItem(.separator())
     add(edit, "Select All", #selector(NSText.selectAll(_:)), "a")
+    add(edit, "Deselect", #selector(PageCanvas.clearTextSelection(_:)), "a", [.command, .shift])
+    command(edit, "Copy Page Text", #selector(ReaderWindow.copyPageText(_:)))
+    command(edit, "Search Selection", #selector(ReaderWindow.searchSelection(_:)), "e")
+    command(edit, "Search in Browser", #selector(ReaderWindow.searchInBrowser(_:)))
     edit.addItem(.separator())
     command(edit, "Find…", #selector(ReaderWindow.focusSearch(_:)), "f")
     command(edit, "Find Next", #selector(ReaderWindow.nextMatch(_:)), "g")
@@ -211,15 +237,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     command(view, "Fit Width", #selector(ReaderWindow.fitWidth(_:)))
     command(view, "Fit Page", #selector(ReaderWindow.fitPage(_:)))
     view.addItem(.separator())
+    command(view, "Single", #selector(ReaderWindow.singlePageMode(_:)))
+    command(view, "Continuous", #selector(ReaderWindow.continuousPageMode(_:)))
+    view.addItem(.separator())
+    command(view, "Facing Pages", #selector(ReaderWindow.toggleFacingPages(_:)))
+    view.addItem(.separator())
     command(view, "Rotate Left", #selector(ReaderWindow.rotateLeft(_:)), "l", [.command, .shift])
     command(view, "Rotate Right", #selector(ReaderWindow.rotateRight(_:)), "r", [.command, .shift])
     command(view, "Reset Rotation", #selector(ReaderWindow.resetRotation(_:)))
     view.addItem(.separator())
-    command(view, "Previous Page", #selector(ReaderWindow.previousPage(_:)), "[")
-    command(view, "Next Page", #selector(ReaderWindow.nextPage(_:)), "]")
+    command(view, "Back", #selector(ReaderWindow.historyBack(_:)), "[")
+    command(view, "Forward", #selector(ReaderWindow.historyForward(_:)), "]")
+    command(view, "Previous Page", #selector(ReaderWindow.previousPage(_:)))
+    command(view, "Next Page", #selector(ReaderWindow.nextPage(_:)))
     command(view, "Go to Page…", #selector(ReaderWindow.focusPage(_:)), "l")
     let bookmarks = menu("Bookmarks")
     command(bookmarks, "Add Bookmark…", #selector(ReaderWindow.addBookmark(_:)), "d")
+    let annotate = menu("Annotate")
+    command(annotate, "Highlight Selection", #selector(ReaderWindow.highlightSelection(_:)), "h", [.command, .shift])
+    command(annotate, "Add Note…", #selector(ReaderWindow.annotateSelection(_:)), "n", [.command, .shift])
+    annotate.addItem(.separator())
+    command(annotate, "Edit Note…", #selector(ReaderWindow.editSelectedAnnotation(_:)))
+    command(annotate, "Delete Annotation", #selector(ReaderWindow.deleteSelectedAnnotation(_:)))
+    let tandemMenu = menu("Tandem")
+    add(tandemMenu, "Open Tandem…", #selector(pairTandem), target: self)
+    add(tandemMenu, "Open Tandem File…", #selector(openTandem), target: self)
+    tandemMenu.addItem(.separator())
+    add(tandemMenu, "Side by Side", #selector(tandemSplit), target: self)
+    add(tandemMenu, "Separate Windows", #selector(tandemWindows), target: self)
+    add(tandemMenu, "Switch PDF", #selector(tandemSwitch), "j", target: self)
+    tandemMenu.addItem(.separator())
+    add(tandemMenu, "Link Selected Passage", #selector(tandemLink), target: self)
+    add(tandemMenu, "Link This Page", #selector(tandemLinkPage), target: self)
+    add(tandemMenu, "Connect to Current Selection or Page", #selector(tandemConnect), target: self)
+    add(tandemMenu, "Back to Previous Passage", #selector(tandemBack), "[", [.command, .option], target: self)
+    add(tandemMenu, "Links & Notes…", #selector(tandemNotes), target: self)
+    tandemMenu.addItem(.separator())
+    add(tandemMenu, "Save Workspace As…", #selector(saveTandem), target: self)
+    add(tandemMenu, "Export Tandem…", #selector(exportTandem), target: self)
+    add(tandemMenu, "Open PDFs Independently", #selector(tandemIndependent), target: self)
     let window = menu("Window")
     add(window, "Minimize", #selector(NSWindow.miniaturize(_:)), "m")
     add(window, "Zoom", #selector(NSWindow.zoom(_:)))
@@ -237,23 +293,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     NSApp.sendAction(Selector(command), to: reader, from: sender)
   }
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if let action = item.action {
+      if action == #selector(pairTandem) { return activeReader?.tandem == nil && activeReader?.isOpening != true }
+      let tandemActions: [Selector] = [#selector(tandemSplit), #selector(tandemWindows),
+        #selector(tandemSwitch), #selector(tandemLink), #selector(tandemLinkPage), #selector(tandemConnect),
+        #selector(tandemBack), #selector(tandemNotes), #selector(saveTandem), #selector(exportTandem), #selector(tandemIndependent)]
+      if tandemActions.contains(action) {
+        guard let session = activeReader?.tandem else { return false }
+        if session.isSettingUp { return action == #selector(tandemIndependent) || action == #selector(tandemSwitch) }
+        if action == #selector(tandemConnect) { return session.hasPendingLink }
+        if action == #selector(tandemSplit) { item.state = session.workspace.layout == .split ? .on : .off }
+        if action == #selector(tandemWindows) { item.state = session.workspace.layout == .windows ? .on : .off }
+        return true
+      }
+    }
     if let command = item.representedObject as? String {
       if command == "openDocument:" { return true }
       return activeReader?.validateCommand(command, item: item) ?? false
     }
     return true
   }
-  @objc private func undo(_ sender: Any?) { activeReader?.engine.edit(.undo) }
   @objc private func showSettings() {
     settingsWindow.showWindow(nil)
     settingsWindow.window?.makeKeyAndOrderFront(nil)
   }
+  @objc private func showAbout() {
+    var options: [NSApplication.AboutPanelOptionKey: Any] = [
+      .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+      .version: "",
+    ]
+    if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"), let icon = NSImage(contentsOf: url) {
+      options[.applicationIcon] = icon
+    }
+    NSApp.orderFrontStandardAboutPanel(options: options)
+  }
   @objc private func settingsChanged() { AppSettings.shared.applyAppearance() }
-  @objc private func redo(_ sender: Any?) { activeReader?.engine.edit(.redo) }
   @objc private func newTab(_ sender: Any?) {
     let anchor = activeReader
     let reader = makeReader()
-    anchor?.window?.addTabbedWindow(reader.window!, ordered: .above)
+    anchor?.presentationWindow?.addTabbedWindow(reader.window!, ordered: .above)
     reader.showWindow(nil)
     reader.window?.makeKeyAndOrderFront(nil)
   }
@@ -301,8 +379,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
   private func runStartupActions() {
     let args = CommandLine.arguments
+    if args.contains("--editing-smoke") {
+      let smoke = EditingSmoke(readers: readers, output: URL(fileURLWithPath: argument("--snapshot") ?? "/tmp/editing.png")) { metrics in
+        if let data = try? JSONSerialization.data(withJSONObject: metrics), let text = String(data: data, encoding: .utf8) { print("EDITING_METRICS \(text)") }
+        NSApp.terminate(nil)
+      }
+      editingSmoke = smoke; smoke.onIdle = { [weak self] in self?.heartbeat?.invalidate() }; smoke.run(); return
+    }
+    if args.contains("--page-layout-smoke"), let reader = readers.first {
+      let smoke = PageLayoutSmoke(reader: reader, output: URL(fileURLWithPath: argument("--snapshot") ?? "/tmp/page-layouts.png")) { [weak self] metrics in
+        var metrics = metrics; metrics["max_main_thread_stall_ms"] = self?.maximumStall ?? 0
+        if let data = try? JSONSerialization.data(withJSONObject: metrics), let text = String(data: data, encoding: .utf8) { print("LAYOUT_METRICS \(text)") }
+        NSApp.terminate(nil)
+      }
+      smoke.onIdle = { [weak self] in self?.heartbeat?.invalidate() }
+      pageLayoutSmoke = smoke; smoke.run(); return
+    }
+    if args.contains("--tandem-reopen-smoke") { return }
     guard args.contains("--snapshot") || args.contains("--tab-smoke") || args.contains("--search")
     else { return }
+    if let path = argument("--tandem"), let reader = readers.first, reader.tandem == nil {
+      createTandem(reader, other: URL(fileURLWithPath: path)) { [weak self] session in
+        guard let self else { return }
+        let ready = { [weak self] in
+          guard let self else { return }
+          if args.contains("--tandem-smoke") || args.contains("--tandem-performance") {
+            let output = URL(fileURLWithPath: argument("--snapshot") ?? "/tmp/tandem-smoke.png")
+            let smoke = TandemSmoke(session: session, full: args.contains("--tandem-smoke"), output: output) { [weak self] metrics in
+              var metrics = metrics
+              metrics["max_main_thread_stall_ms"] = max(metrics["max_main_thread_stall_ms"] as? Double ?? 0, self?.maximumStall ?? 0)
+              metrics["open_pages"] = self?.readers.map { $0.info?.pages ?? 0 } ?? []
+              if let data = try? JSONSerialization.data(withJSONObject: metrics, options: [.sortedKeys]), let json = String(data: data, encoding: .utf8) { print("TANDEM_METRICS \(json)") }
+              if args.contains("--tandem-performance") { NSApp.terminate(nil) }
+              else { self?.capture(session.readers[0]) }
+            }
+            tandemSmoke = smoke
+            smoke.onIdle = { [weak self] in self?.heartbeat?.invalidate() }
+            smoke.run(query: argument("--search") ?? "dragon")
+          } else { capture(session.readers[0]) }
+        }
+        if session.framesAreReady { ready() } else { session.onFramesReady = ready }
+      }
+      return
+    }
     if args.contains("--tab-smoke") {
       cycleTab(0)
       return
@@ -365,6 +484,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
   private func capture(_ reader: ReaderWindow) {
     guard let output = argument("--snapshot") else { return }
+    if CommandLine.arguments.contains("--navigation-smoke"), let window = reader.window {
+      precondition((reader.info?.pages ?? 0) >= 10)
+      reader.setPageMode(continuous: false, facing: false)
+      func press(_ key: String, _ flags: NSEvent.ModifierFlags, _ expected: Int) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!
+        NSApp.sendEvent(event)
+        precondition(reader.currentPage + 1 == expected, "Expected page \(expected), got \(reader.currentPage + 1)")
+      }
+      reader.go(to: 2)
+      reader.go(to: 9)
+      press("\u{F702}", .command, 3)
+      press("\u{F703}", .command, 10)
+      press("[", .command, 3)
+      press("]", .command, 10)
+      press(" ", .shift, 9)
+      press(" ", [], 10)
+      press("\u{F700}", [], 9)
+      press("\u{F701}", [], 10)
+      press("\u{F702}", [], 9)
+      press("\u{F703}", [], 10)
+      print("PASS arrow and space paging and both history shortcut pairs")
+    }
     if CommandLine.arguments.contains("--focus-page") { reader.focusPage() }
     if CommandLine.arguments.contains("--click-outside-page"), let window = reader.window {
       reader.focusPage()
@@ -381,9 +524,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
     reader.showZoomControls(true)
     if CommandLine.arguments.contains("--settings") { showSettings() }
+    if CommandLine.arguments.contains("--about") { showAbout() }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
       do {
-        if CommandLine.arguments.contains("--settings"),
+        if CommandLine.arguments.contains("--about"),
+          let view = NSApp.keyWindow?.contentView?.superview,
+          let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+          view.cacheDisplay(in: view.bounds, to: rep)
+          if let data = rep.representation(using: .png, properties: [:]) { try data.write(to: URL(fileURLWithPath: output)) }
+        } else if CommandLine.arguments.contains("--settings"),
           let view = self.settingsWindow.window?.contentView?.superview,
           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
           view.cacheDisplay(in: view.bounds, to: rep)
@@ -458,6 +607,165 @@ if CommandLine.arguments.contains("--self-test") {
     exit(1)
   }
 }
+extension AppDelegate {
+  private func suggestTandem(for reader: ReaderWindow, url: URL, prompt: Bool = true) {
+    TandemStore.io.async { [weak self, weak reader] in
+      guard var workspace = TandemStore.shared.matches(url).first else { return }
+      let resolved = workspace.documents.map { $0.resolve() }
+      for i in workspace.documents.indices { if let path = resolved[i]?.path { workspace.documents[i].path = path } }
+      let names = workspace.documents.filter { $0.path != url.standardizedFileURL.path }.map(\.name)
+      DispatchQueue.main.async {
+        guard let self, let reader, reader.info?.url == url, reader.tandem == nil else { return }
+        reader.showSuggestedTandem(names.first ?? "Tandem PDF", prompt: prompt) { [weak self, weak reader] in
+          self?.openWorkspace(workspace, using: reader)
+        }
+      }
+    }
+  }
+  @objc private func pairTandem() {
+    let reader = activeReader ?? makeReader()
+    guard reader.tandem == nil, !reader.isOpening else { return }
+    let workspace = TandemWorkspace(title: "Tandem", documents: [])
+    let session = registerWorkspace(workspace, primary: reader)
+    reader.showWindow(nil)
+    session.applyLayout(.split)
+  }
+  private func createTandem(_ reader: ReaderWindow, other: URL, completion: ((TandemSession) -> Void)? = nil) {
+    guard let source = reader.info?.url, source.standardizedFileURL != other.standardizedFileURL else {
+      reader.showError("Choose a different PDF for the partner."); return
+    }
+    let position = reader.capturePosition()
+    TandemStore.io.async { [weak self, weak reader] in
+      do {
+        let documents = try [source, other].map { try TandemDocument.capture($0) }
+        var workspace = TandemWorkspace(title: "\(documents[0].name) + \(documents[1].name)", documents: documents)
+        workspace.positions[0] = position
+        DispatchQueue.main.async { [weak self, weak reader] in
+          guard let self, let reader, !reader.isClosing else { return }
+          installWorkspace(workspace, urls: [source, other], primary: reader, completion: completion)
+        }
+      } catch { DispatchQueue.main.async { reader?.showError(error.localizedDescription) } }
+    }
+  }
+  @objc private func openTandem() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [UTType(exportedAs: "dev.3digit.ludicrouspdf.tandem", conformingTo: .json),
+      UTType(exportedAs: "dev.3digit.ludicrouspdf.tandempdf", conformingTo: .package)]
+    panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+    if panel.runModal() == .OK, let url = panel.url { importTandem(url, using: activeReader) }
+  }
+  private func importTandem(_ url: URL, using reader: ReaderWindow?) {
+    TandemStore.io.async { [weak self, weak reader] in
+      do {
+        let workspace = try TandemStore.shared.importWorkspace(url)
+        DispatchQueue.main.async { self?.openWorkspace(workspace, using: reader) }
+      } catch { DispatchQueue.main.async { self?.activeReader?.showError(error.localizedDescription) } }
+    }
+  }
+  private func openWorkspace(_ original: TandemWorkspace, using reader: ReaderWindow?) {
+    if let existing = tandemSessions[original.id] {
+      existing.activeReader.presentationWindow?.makeKeyAndOrderFront(nil); return
+    }
+    TandemStore.io.async { [weak self, weak reader] in
+      let urls = original.documents.map { $0.resolve() }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        if let missing = urls.firstIndex(where: { $0 == nil }) {
+          let panel = NSOpenPanel(); panel.allowedContentTypes = [.pdf]; panel.prompt = "Locate PDF"
+          panel.message = "Locate \(original.documents[missing].name). The Tandem workspace will keep its links and notes."
+          guard panel.runModal() == .OK, let located = panel.url else { return }
+          TandemStore.io.async { [weak self, weak reader] in
+            do {
+              var workspace = original
+              var document = try TandemDocument.capture(located); document.id = original.documents[missing].id
+              workspace.documents[missing] = document
+              DispatchQueue.main.async { self?.openWorkspace(workspace, using: reader) }
+            } catch { DispatchQueue.main.async { reader?.showError(error.localizedDescription) } }
+          }
+          return
+        }
+        var workspace = original
+        var resolved = urls.compactMap { $0 }
+        if reader?.info?.url.standardizedFileURL == resolved[1].standardizedFileURL {
+          workspace.documents.swapAt(0, 1); workspace.positions.swapAt(0, 1); resolved.swapAt(0, 1)
+        }
+        for i in 0..<2 { workspace.documents[i].path = resolved[i].path }
+        if let reader, reader.tandem == nil, reader.info?.url.standardizedFileURL == resolved[0].standardizedFileURL {
+          self.installWorkspace(workspace, urls: resolved, primary: reader)
+        } else {
+          let primary = reader.flatMap { $0.info == nil && !$0.isOpening && $0.tandem == nil ? $0 : nil } ?? self.makeReader()
+          primary.window?.tabbingMode = .disallowed
+          primary.tandemReady = { [weak self, weak primary] in
+            guard let self, let primary else { return }
+            primary.tandemReady = nil
+            installWorkspace(workspace, urls: resolved, primary: primary)
+          }
+          primary.showWindow(nil); primary.open(resolved[0])
+        }
+      }
+    }
+  }
+  private func installWorkspace(_ workspace: TandemWorkspace, urls: [URL], primary: ReaderWindow,
+    completion: ((TandemSession) -> Void)? = nil) {
+    let session = registerWorkspace(workspace, primary: primary)
+    let secondary = session.readers[1]
+    secondary.tandemReady = { [weak self, weak session] in
+      guard let session else { return }
+      session.start(); completion?(session)
+      if CommandLine.arguments.contains("--tandem-reopen-smoke") {
+        let check = { [weak self] in
+          precondition(session.workspace.marks.contains { $0.target != nil })
+          precondition(session.workspace.marks.contains { $0.pdfAnnotation })
+          session.activeReader.search("dragon", scope: 2) {
+            precondition(session.totalSearchMatches > 0)
+            print("PASS portable Tandem reopens both PDFs, passage links, notes, and scoped search")
+            // Fixture open actions may change form values again. Save scratch
+            // copies so the normal quit check does not leave an unattended sheet.
+            var remaining = 2
+            for (index, reader) in session.readers.enumerated() {
+              let scratch = URL(fileURLWithPath: self?.argument("--snapshot") ?? "/tmp/tandem-reopen.png")
+                .deletingPathExtension().appendingPathExtension("\(index).saved.pdf")
+              reader.engine.save(to: scratch) { error in
+                precondition(error == nil)
+                remaining -= 1
+                if remaining == 0 { self?.capture(session.readers[0]) }
+              }
+            }
+          }
+        }
+        if session.framesAreReady { check() } else { session.onFramesReady = check }
+      }
+    }
+    secondary.open(urls[1])
+  }
+  private func registerWorkspace(_ workspace: TandemWorkspace, primary: ReaderWindow) -> TandemSession {
+    let secondary = makeReader()
+    let session = TandemSession(workspace: workspace, primary: primary, secondary: secondary)
+    secondary.embeddedHost = primary
+    tandemSessions[workspace.id] = session
+    session.onEnd = { [weak self, weak primary, weak secondary] in
+      self?.tandemSessions.removeValue(forKey: workspace.id)
+      for reader in [primary, secondary].compactMap({ $0 }) {
+        if let url = reader.info?.url, !reader.isClosing { self?.suggestTandem(for: reader, url: url, prompt: false) }
+      }
+    }
+    primary.setContentsVisible(false); secondary.setContentsVisible(false)
+    return session
+  }
+  @objc private func tandemSplit() { activeReader?.tandem?.applyLayout(.split) }
+  @objc private func tandemWindows() { activeReader?.tandem?.applyLayout(.windows) }
+  @objc private func tandemSwitch() { activeReader?.tandem?.switchPDF() }
+  @objc private func tandemLink() { activeReader?.tandem?.beginLink() }
+  @objc private func tandemLinkPage() { activeReader?.tandem?.beginLink(pageOnly: true) }
+  @objc private func tandemConnect() { activeReader?.tandem?.finishLink() }
+  @objc private func tandemBack() { activeReader?.tandem?.goBack() }
+  @objc private func tandemNotes() { activeReader?.tandem?.showConnections() }
+  @objc private func tandemIndependent() { activeReader?.tandem?.openIndependently() }
+  @objc private func saveTandem() { activeReader?.tandem?.saveWorkspaceFile() }
+  @objc private func exportTandem() { activeReader?.tandem?.exportPackage() }
+}
+
+UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 200])
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let delegate = AppDelegate()
