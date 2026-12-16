@@ -88,6 +88,15 @@ struct TandemWorkspace: Codable, Equatable, Identifiable {
   var documents: [TandemDocument]
   var positions: [TandemPosition] = [.init(), .init()]
   var layout: TandemLayout = .split
+  // Reader 0 hosts the window even when the PDF it owns is on the right.
+  var leftDocumentID: UUID?
+  var leftIndex: Int { documents.firstIndex { $0.id == leftDocumentID } ?? 0 }
+  mutating func makePrimary(_ index: Int) {
+    guard index == 1 else { return }
+    leftDocumentID = documents[leftIndex].id
+    documents.swapAt(0, 1)
+    positions.swapAt(0, 1)
+  }
   var marks: [TandemMark] = []
   var modified = Date()
   var estimatedBytes: Int {

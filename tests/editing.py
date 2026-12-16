@@ -46,7 +46,14 @@ try:
  replace(d,text('')); all_text(d); assert data(selected(d))==b''
  assert state(d).flags & 8 and undo(d); all_text(d); assert data(selected(d))==b'Ada'
  assert state(d).flags & 16 and redo(d); all_text(d); assert data(selected(d))==b''
- replace(d,text('Mira')); all_text(d); assert data(selected(d))==b'Mira'
+ replace(d,text('Mira'))
+ plain=data(render(d,612,792))
+ all_text(d); assert data(selected(d))==b'Mira'
+ highlighted=data(render(d,612,792))
+ # The selection must change more than the narrow caret in the field.
+ assert sum(plain[i:i+3]!=highlighted[i:i+3] for y in range(231,257)
+            for i in range((y*612+52)*4,(y*612+292)*4,4)) > 50
+ print('PASS selected form text is visibly highlighted')
  focus(d,b'ReadOnly'); assert not state(d).flags & 2
  assert data(value(d,b'Name'))==b'Mira'
  replace(d,text('Broken')); assert data(value(d,b'ReadOnly'))==b'Fixed'

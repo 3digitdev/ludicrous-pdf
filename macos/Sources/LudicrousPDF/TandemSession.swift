@@ -227,7 +227,7 @@ final class TandemSession {
   }
   func collapse(_ index: Int?) {
     guard !isSettingUp, let root, panes.count == 2, index != collapsed else { return }
-    if collapsed == nil { dividerFraction = panes[0].frame.width / max(1, root.bounds.width) }
+    if collapsed == nil { dividerFraction = panes[workspace.leftIndex].frame.width / max(1, root.bounds.width) }
     collapsed = index
     if let index { activeIndex = 1 - index }
     for i in panes.indices { panes[i].isHidden = i == index }
@@ -242,6 +242,12 @@ final class TandemSession {
     activate(readers[1 - activeIndex])
     activeReader.presentationWindow?.makeKeyAndOrderFront(nil)
     activeReader.presentationWindow?.makeFirstResponder(activeReader.canvas)
+  }
+  func placeOnLeft(_ document: UUID) {
+    guard !isSettingUp, !changingLayout, !closing, !exporting,
+      workspace.documents[workspace.leftIndex].id != document else { return }
+    workspace.leftDocumentID = document
+    applyLayout(workspace.layout)
   }
   func applyLayout(_ layout: TandemLayout, restoring: Bool = false) {
     guard !changingLayout, !closing, !exporting else { return }
@@ -258,7 +264,7 @@ final class TandemSession {
         let frame = screen.visibleFrame
         for i in 0..<2 {
           readers[i].window?.minSize = CGSize(width: 480, height: 480)
-          readers[i].window?.setFrame(NSRect(x: frame.minX + CGFloat(i) * frame.width / 2,
+          readers[i].window?.setFrame(NSRect(x: frame.minX + (i == workspace.leftIndex ? 0 : frame.width / 2),
             y: frame.minY, width: frame.width / 2, height: frame.height), display: true)
           readers[i].window?.makeKeyAndOrderFront(nil)
         }
@@ -271,7 +277,11 @@ final class TandemSession {
       let split = NSSplitView(); split.isVertical = true; split.dividerStyle = .thick
       split.translatesAutoresizingMaskIntoConstraints = false
       panes = readers.map { TandemPane(reader: $0) }
-      for pane in panes { pane.session = self; split.addArrangedSubview(pane) }
+      let left = workspace.leftIndex
+      for pane in [panes[left], panes[1 - left]] {
+        pane.session = self
+        split.addArrangedSubview(pane)
+      }
       content.addSubview(split)
       let guide = window.contentLayoutGuide as! NSLayoutGuide
       NSLayoutConstraint.activate([

@@ -47,7 +47,7 @@ Select text and click **Tandem Link**. In the outlined pane, click **Link to Thi
 
 Drag the floating link button to move it. Click it to list the current page’s links and hover over a row to highlight its text. Right-click a selection to search either PDF or both.
 
-Pairs and their links save locally. Opening either PDF offers to open its partner; **Open PDFs Independently** separates them. **Save Workspace As…** saves a `.tandem` relationship file referencing the PDFs. **Export Tandem…** creates a portable `.tandempdf` package containing both PDFs, current form edits, notes, and links. The PDFs remain usable on their own. Use **Save Copy** to save PDF highlights and notes outside the package; cross-document links live in the Tandem workspace.
+Pairs and their links save locally. Opening either PDF offers to open its partner. Choose **Left** or **Right** for the PDF you opened, then click **Open Tandem**. The pair remembers your choice. **Open PDFs Independently** separates them. **Save Workspace As…** saves a `.tandem` relationship file referencing the PDFs. **Export Tandem…** creates a portable `.tandempdf` package containing both PDFs, current form edits, notes, and links. The PDFs remain usable on their own. Use **Save Copy** to save PDF highlights and notes outside the package; cross-document links live in the Tandem workspace.
 
 Performance and resource limits, test commands, and current gaps are documented in the [development notes](docs/DEVELOPMENT.md#tandem-validation).
 

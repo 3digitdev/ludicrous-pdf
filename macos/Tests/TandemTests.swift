@@ -25,6 +25,18 @@ struct TandemTests {
     try store.save(workspace)
     let loaded = try store.load(store.root.appendingPathComponent(workspace.id.uuidString + ".tandem"))
     precondition(loaded == workspace)
+    var reversed = loaded
+    precondition(reversed.leftIndex == 0)
+    reversed.leftDocumentID = references[1].id
+    let saved = try JSONEncoder().encode(reversed)
+    reversed = try JSONDecoder().decode(TandemWorkspace.self, from: saved)
+    precondition(reversed.leftIndex == 1)
+    reversed.makePrimary(1)
+    precondition(reversed.leftIndex == 0 && reversed.documents[0].id == references[1].id)
+    precondition(reversed.positions[1] == workspace.positions[0] && reversed.marks == workspace.marks)
+    reversed.makePrimary(1)
+    precondition(reversed.leftIndex == 1 && reversed.positions == workspace.positions)
+    print("PASS saved side follows the PDF when either partner opens first")
     precondition(store.matches(a).first?.id == workspace.id && store.matches(b).first?.id == workspace.id)
     print("PASS workspace, reading positions, layout, bidirectional links, and notes round-trip")
     let moved = root.appendingPathComponent("renamed-a.pdf")

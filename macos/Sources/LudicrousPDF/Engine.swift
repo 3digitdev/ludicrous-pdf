@@ -454,14 +454,17 @@ final class PDFEngine {
   func input(
     kind: Int32, point: CGPoint = .zero, key: Int32 = 0, flags: Int32 = 0,
     page requestedPage: Int? = nil,
-    completion: ((Int) -> Void)? = nil
+    completion: (() -> Void)? = nil
   ) {
     tokenLock.lock()
     if kind != 0 { pointerBatch = UUID() }
     let batch = "\(ObjectIdentifier(self))-\(pointerBatch)"
     tokenLock.unlock()
     let work = { [self] in
-      defer { if kind != 0 || flags & 64 != 0 { publishEditingState() } }
+      defer {
+        if kind != 0 || flags & 64 != 0 { publishEditingState() }
+        if let completion { deliver(completion) }
+      }
       guard let document else { return }
       if let requestedPage, requestedPage != pageIndex || !pageLoaded {
         guard active, brick_select_page(document, Int32(requestedPage)) != 0 else { return }
@@ -527,8 +530,11 @@ final class PDFEngine {
         let uri = string(brick_link_uri(document, location.x, location.y))
         if !uri.isEmpty { deliver { [self] in onURI?(uri) } }
       }
-      if kind != 0 { paint(document: document) }
-      if let completion { deliver { completion(Int(type)) } }
+      // Drag events are coalesced above. Only active form fields need a
+      // raster update while dragging; page text uses the canvas overlay.
+      if kind != 0 || (flags & 64 != 0 && brick_edit_state(document).flags & 1 != 0) {
+        paint(document: document)
+      }
     }
     if kind == 0 { worker.enqueueLatest(key: batch, work) } else { worker.enqueue(work) }
   }

@@ -562,9 +562,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         reader.canvas.mouseUp(with: event)
       }
     }
-    reader.engine.edit(.selectAll)
+    func press(_ key: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+      let event = NSEvent.keyEvent(with: .keyDown, location: location, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: reader.window!.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+      NSApp.sendEvent(event)
+    }
+    press("a", 0, .command)
+    reader.canvas.insertText("Replace me", replacementRange: NSRange(location: NSNotFound, length: 0))
+    press("\u{F702}", 123, [.command, .shift])
+    reader.engine.selectedText { selection in
+      precondition(selection == "Replace me", "Cmd+Shift+Left should select to the start of the line")
+    }
+    press("\u{F702}", 123, .command)
+    press("\u{F703}", 124, [.command, .shift])
+    reader.engine.selectedText { selection in
+      precondition(selection == "Replace me", "Cmd+Shift+Right should select to the end of the line")
+    }
+    press("\u{F703}", 124)
+    press("a", 0, .command)
+    reader.engine.selectedText { selection in
+      precondition(selection == "Replace me", "Cmd+A should select only the focused field")
+      print("PASS Cmd+A selects the focused field through the Edit menu")
+    }
+    press("\u{7f}", 51)
     reader.canvas.insertText(
-      "Ludicrous PDF UI Test", replacementRange: NSRange(location: NSNotFound, length: 0))
+      "Ludicrous PDF UI TestXYZ", replacementRange: NSRange(location: NSNotFound, length: 0))
+    // Delete Z, then select XY with Shift-Left and remove the selection.
+    press("\u{7f}", 51)
+    press("\u{F702}", 123, .shift)
+    press("\u{F702}", 123, .shift)
+    reader.engine.selectedText { selection in
+      precondition(selection == "XY", "Shift-Left should extend the form selection")
+    }
+    press("\u{7f}", 51)
     let save = {
       reader.engine.save(to: output) { error in
         if let error {
@@ -613,11 +644,19 @@ extension AppDelegate {
       guard var workspace = TandemStore.shared.matches(url).first else { return }
       let resolved = workspace.documents.map { $0.resolve() }
       for i in workspace.documents.indices { if let path = resolved[i]?.path { workspace.documents[i].path = path } }
-      let names = workspace.documents.filter { $0.path != url.standardizedFileURL.path }.map(\.name)
+      guard let current = workspace.index(of: url) else { return }
+      let partner = workspace.documents[1 - current]
       DispatchQueue.main.async {
         guard let self, let reader, reader.info?.url == url, reader.tandem == nil else { return }
-        reader.showSuggestedTandem(names.first ?? "Tandem PDF", prompt: prompt) { [weak self, weak reader] in
-          self?.openWorkspace(workspace, using: reader)
+        reader.showSuggestedTandem(partner.name, currentOnLeft: workspace.leftIndex == current,
+          prompt: prompt) { [weak self, weak reader] onLeft in
+          guard let self, let reader else { return }
+          var chosen = workspace
+          chosen.leftDocumentID = chosen.documents[onLeft ? current : 1 - current].id
+          if let existing = tandemSessions[chosen.id] {
+            existing.placeOnLeft(chosen.documents[chosen.leftIndex].id)
+          }
+          openWorkspace(chosen, using: reader)
         }
       }
     }
@@ -687,7 +726,7 @@ extension AppDelegate {
         var workspace = original
         var resolved = urls.compactMap { $0 }
         if reader?.info?.url.standardizedFileURL == resolved[1].standardizedFileURL {
-          workspace.documents.swapAt(0, 1); workspace.positions.swapAt(0, 1); resolved.swapAt(0, 1)
+          workspace.makePrimary(1); resolved.swapAt(0, 1)
         }
         for i in 0..<2 { workspace.documents[i].path = resolved[i].path }
         if let reader, reader.tandem == nil, reader.info?.url.standardizedFileURL == resolved[0].standardizedFileURL {
@@ -714,6 +753,12 @@ extension AppDelegate {
       session.start(); completion?(session)
       if CommandLine.arguments.contains("--tandem-reopen-smoke") {
         let check = { [weak self] in
+          let left = session.workspace.leftIndex
+          let centers = session.readers.map { reader in
+            let scroll = reader.scroll
+            return scroll.window!.convertToScreen(scroll.convert(scroll.bounds, to: nil)).midX
+          }
+          precondition(centers[left] < centers[1 - left], "Tandem must respect the saved side")
           precondition(session.workspace.marks.contains { $0.target != nil })
           precondition(session.workspace.marks.contains { $0.pdfAnnotation })
           session.activeReader.search("dragon", scope: 2) {

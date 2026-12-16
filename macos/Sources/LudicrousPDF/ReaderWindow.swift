@@ -76,6 +76,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private let sidebarMessage = NSTextField(wrappingLabelWithString: "")
   private let spinner = NSProgressIndicator()
   private let emptyState = NSView()
+  private var pendingFocusClicks = 0
   let linkTools = TandemTools()
   private let readerSurface = ReaderSurface()
   private let titleLabel = NSTextField(labelWithString: AppIdentity.name)
@@ -142,7 +143,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private var combinedHits: [TandemSearchRow]?
   private var scopedUpdate: ((SearchUpdate) -> Void)?
   private let tandemOffer = NSButton(title: "", target: nil, action: nil)
-  var openSuggestedTandem: (() -> Void)?
+  private var openSuggestedTandem: (() -> Void)?
   var selectedPassage: TextPassage? { canvas.passage }
   var onPassageChanged: ((TextPassage?) -> Void)?
   private(set) var lastFramePixelCount = 0
@@ -327,7 +328,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     window.onNavigationKey = { [weak self, weak window] event in
       guard let self, let window, window.attachedSheet == nil else { return false }
       let reader = tandem?.activeReader ?? self
-      guard reader.info != nil, !reader.canvas.editingState.focusedText,
+      guard reader.info != nil, reader.pendingFocusClicks == 0, !reader.canvas.editingState.focusedText,
         window.firstResponder === window || window.firstResponder === reader.canvas ||
         window.firstResponder === reader.scroll else { return false }
       let modifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
@@ -491,7 +492,12 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     canvas.engine = engine
     canvas.input = { [weak self] kind, point, key, flags in
       guard let self else { return }
-      engine.input(kind: kind, point: point, key: key, flags: flags, page: currentPage)
+      // PDFium resolves the click asynchronously. Until then, leave Space and
+      // arrows in the input queue behind the click instead of turning pages.
+      let changesFocus = kind == 1 || kind == 6
+      if changesFocus { pendingFocusClicks += 1 }
+      engine.input(kind: kind, point: point, key: key, flags: flags, page: currentPage,
+        completion: changesFocus ? { [weak self] in self?.pendingFocusClicks -= 1 } : nil)
     }
     canvas.insert = { [weak self] in self?.engine.insert($0) }
     split.setPosition(255, ofDividerAt: 0)
@@ -1808,9 +1814,28 @@ extension ReaderWindow {
     guard presentationVisible else { return }
     layoutPage(); render()
   }
-  func showSuggestedTandem(_ name: String, prompt: Bool, open: @escaping () -> Void) {
+  func showSuggestedTandem(_ name: String, currentOnLeft: Bool, prompt: Bool, open: @escaping (Bool) -> Void) {
     guard tandem == nil else { return }
-    openSuggestedTandem = open
+    guard let original = info?.url else { return }
+    openSuggestedTandem = { [weak self] in
+      guard let self, info?.url == original, tandem == nil, let window, window.attachedSheet == nil else { return }
+      let side = NSSegmentedControl(labels: ["Left", "Right"], trackingMode: .selectOne, target: nil, action: nil)
+      side.selectedSegment = currentOnLeft ? 0 : 1
+      side.setAccessibilityLabel("Position of \(original.lastPathComponent)")
+      side.frame.size = NSSize(width: 260, height: side.fittingSize.height)
+      side.segmentDistribution = .fillEqually
+      let alert = NSAlert()
+      alert.messageText = "Open in Tandem?"
+      alert.informativeText = "Choose a side for “\(original.lastPathComponent)”. “\(name)” will open on the other side."
+      alert.accessoryView = side
+      alert.addButton(withTitle: "Open Tandem")
+      alert.addButton(withTitle: "This PDF Only")
+      alert.beginSheetModal(for: window) { [weak self] response in
+        guard let self, info?.url == original, tandem == nil else { return }
+        tandemOffer.isHidden = true
+        if response == .alertFirstButtonReturn { open(side.selectedSegment == 0) }
+      }
+    }
     tandemOffer.title = "Open with \(name)"
     tandemOffer.target = self; tandemOffer.action = #selector(openSuggestion)
     tandemOffer.bezelStyle = .rounded
@@ -1827,17 +1852,7 @@ extension ReaderWindow {
     tandemOffer.isHidden = false
     guard prompt, let window, window.isKeyWindow, window.attachedSheet == nil,
       !CommandLine.arguments.contains("--snapshot") else { return }
-    let alert = NSAlert()
-    alert.messageText = "Open in Tandem?"
-    alert.informativeText = "This PDF is paired with " + name + "."
-    alert.addButton(withTitle: "Open Tandem")
-    alert.addButton(withTitle: "This PDF Only")
-    let original = info?.url
-    alert.beginSheetModal(for: window) { [weak self] response in
-      guard let self, info?.url == original, tandem == nil else { return }
-      tandemOffer.isHidden = true
-      if response == .alertFirstButtonReturn { open() }
-    }
+    openSuggestion()
   }
   @objc private func openSuggestion() { openSuggestedTandem?() }
   func anchor(document id: UUID) -> PassageAnchor {

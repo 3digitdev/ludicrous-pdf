@@ -106,7 +106,6 @@ void changed(FPDF_FORMFILLINFO *i) {
   d->repaint = true;
 }
 void cursor(FPDF_FORMFILLINFO *, int) {}
-void selected(FPDF_FORMFILLINFO *, FPDF_PAGE, double, double, double, double) {}
 void textfocus(FPDF_FORMFILLINFO *, FPDF_WIDESTRING, FPDF_DWORD, FPDF_BOOL) {}
 void release(FPDF_FORMFILLINFO *) {}
 FPDF_PAGE getPage(FPDF_FORMFILLINFO *i, FPDF_DOCUMENT, int index) {
@@ -258,7 +257,7 @@ BrickDocument *brick_open(const char *path, const char *password,
   d->info.xfa_disabled = 1;
   d->info.Release = release;
   d->info.FFI_Invalidate = invalidate;
-  d->info.FFI_OutputSelectedRect = selected;
+  // Leave FFI_OutputSelectedRect unset so PDFium paints form text selections.
   d->info.FFI_SetCursor = cursor;
   d->info.FFI_SetTimer = setTimer;
   d->info.FFI_KillTimer = killTimer;

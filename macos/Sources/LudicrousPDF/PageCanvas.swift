@@ -338,7 +338,9 @@ final class PageCanvas: NSView, NSTextInputClient, NSMenuItemValidation {
     case #selector(cut(_:)): return interactionEnabled && !selected && editingState.editable && editingState.copyable
     case #selector(paste(_:)), #selector(pasteAsPlainText(_:)): return interactionEnabled && !selected && editingState.editable && NSPasteboard.general.availableType(from: [.string]) != nil
     case #selector(delete(_:)): return interactionEnabled && (selectedAnnotation?.editable == true || (!selected && editingState.editable && editingState.formSelection))
-    case #selector(selectAll(_:)): return interactionEnabled && editingState.loaded
+    // The first frame can arrive before the worker publishes editingState.
+    // Select All resolves the field or page on that worker after pending clicks.
+    case #selector(selectAll(_:)): return interactionEnabled && image != nil
     case #selector(clearTextSelection(_:)): return selected || selectedAnnotation != nil || editingState.formSelection
     case #selector(undo(_:)): item.title = editingState.undoTitle; return interactionEnabled && editingState.canUndo
     case #selector(redo(_:)): item.title = editingState.redoTitle; return interactionEnabled && editingState.canRedo
@@ -363,17 +365,29 @@ final class PageCanvas: NSView, NSTextInputClient, NSMenuItemValidation {
     interpretKeyEvents([event])
   }
   override func doCommand(by selector: Selector) {
-    if NSStringFromSelector(selector) == "cancelOperation:", passage != nil || selectedAnnotation != nil { clearTextSelection(nil); return }
-    if ["deleteBackward:", "deleteForward:"].contains(NSStringFromSelector(selector)), selectedAnnotation?.editable == true {
+    let command = NSStringFromSelector(selector)
+    if command == "cancelOperation:", passage != nil || selectedAnnotation != nil { clearTextSelection(nil); return }
+    if ["deleteBackward:", "deleteForward:"].contains(command), selectedAnnotation?.editable == true {
       onAction?("deleteAnnotation"); return
     }
+    if command == "deleteBackward:" {
+      // PDFium handles Backspace as a character, unlike forward Delete.
+      input?(5, .zero, 8, 0)
+      return
+    }
     let codes: [String: Int32] = [
-      "deleteBackward:": 8, "deleteForward:": 46, "moveLeft:": 37, "moveRight:": 39, "moveUp:": 38,
+      "moveToBeginningOfLineAndModifySelection:": 36, "moveToLeftEndOfLineAndModifySelection:": 36,
+      "moveToEndOfLineAndModifySelection:": 35, "moveToRightEndOfLineAndModifySelection:": 35,
+      "moveToLeftEndOfLine:": 36, "moveToRightEndOfLine:": 35,
+      "moveLeftAndModifySelection:": 37, "moveRightAndModifySelection:": 39,
+      "moveUpAndModifySelection:": 38, "moveDownAndModifySelection:": 40,
+      "deleteForward:": 46, "moveLeft:": 37, "moveRight:": 39, "moveUp:": 38,
       "moveDown:": 40, "moveToBeginningOfLine:": 36, "moveToEndOfLine:": 35, "insertTab:": 9,
       "insertBacktab:": 9, "insertNewline:": 13, "cancelOperation:": 27,
     ]
-    guard let code = codes[NSStringFromSelector(selector)] else { return }
-    input?(3, .zero, code, NSStringFromSelector(selector) == "insertBacktab:" ? 1 : 0)
+    guard let code = codes[command] else { return }
+    let shift = command == "insertBacktab:" || command.hasSuffix("AndModifySelection:")
+    input?(3, .zero, code, shift ? 1 : 0)
     input?(4, .zero, code, 0)
   }
   func insertText(_ string: Any, replacementRange: NSRange) {
