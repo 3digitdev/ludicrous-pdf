@@ -901,12 +901,12 @@ bool Viewer::key(HWND source, UINT vk, bool ctrl, bool alt, bool shift) {
     choose();
     return true;
   }
-  if (ctrl && vk == 'T') {
+  if (ctrl && !alt && !shift && vk == 'T') {
     desk->command(NewTab);
     return true;
   }
-  if (ctrl && vk == 'W') {
-    desk->command(CloseTab);
+  if (ctrl && !alt && !shift && vk == 'W') {
+    desk->command(ClosePDF);
     return true;
   }
   if (ctrl && vk == VK_TAB) {
@@ -1406,6 +1406,7 @@ LRESULT CALLBACK Viewer::windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     PostMessageW(a.main, paneClosed, 0, LPARAM(&v));
     return 0;
   case WM_CLOSE:
+    // A reader is a child window. Only the top-level frame handles application exit.
     a.close(&v);
     return 0;
   case WM_DESTROY:

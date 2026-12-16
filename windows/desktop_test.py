@@ -31,6 +31,9 @@ with TemporaryDirectory(dir=root / "tmp", prefix="Viewer \u00e9 ") as temp:
         files = sys.argv[3:] or [sample, fixture(folder, 642), fixture(folder, 1926)]
         for file in files:
             subprocess.run([sys.argv[1], file], check=True, timeout=90)
+    elif sys.argv[2:] == ["--tabs"]:
+        subprocess.run([sys.argv[1], fixture(folder, 12), sample, "--tabs"],
+                       check=True, timeout=25)
     elif sys.argv[2:] == ["--session"]:
         source = fixture(folder, 12)
         (folder / "session-test-only").touch()

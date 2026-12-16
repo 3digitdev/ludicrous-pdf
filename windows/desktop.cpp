@@ -57,7 +57,7 @@ void Desk::menu(HWND h) {
   item(rec, ClearRecent, L"Clear Menu", !recent.empty());
   sep(file);
   item(file, Save, L"&Save Copy\u2026\tCtrl+S");
-  item(file, CloseTab, L"&Close Tab\tCtrl+W");
+  item(file, ClosePDF, L"&Close PDF\tCtrl+W");
   sep(file);
   item(file, Quit, L"E&xit\tAlt+F4");
   auto edit = sub(bar, L"&Edit");
@@ -161,6 +161,10 @@ void Desk::menu(HWND h) {
   if (old)
     DestroyMenu(old);
 }
+bool Desk::canCloseTab() const {
+  return active && !exiting && !exporting && !active->saving && !active->closing &&
+         !active->checkingClose && (active->pages || active->loading || docs.size() > 1);
+}
 void Desk::menuState(HMENU m) {
   if (!active)
     return;
@@ -195,6 +199,15 @@ void Desk::menuState(HMENU m) {
       continue;
     bool en = true, check = false;
     switch (id) {
+    case ClosePDF: {
+      en = canCloseTab();
+      wchar_t tab[] = L"&Close Tab\tCtrl+W", pdf[] = L"&Close PDF\tCtrl+W";
+      MENUITEMINFOW label{sizeof(label)};
+      label.fMask = MIIM_STRING;
+      label.dwTypeData = v.pages || v.loading ? pdf : tab;
+      SetMenuItemInfoW(m, i, TRUE, &label);
+      break;
+    }
     case Undo:
       en = field || s.undo;
       break;
@@ -458,8 +471,6 @@ void Desk::close(Viewer *v) {
   }
   if (v->checkingClose)
     return;
-  if (!exiting && docs.size() == 1)
-    captureSession();
   v->checkingClose = true;
   EnableWindow(v->window, FALSE);
   if (index(v) >= 0)
@@ -492,8 +503,12 @@ void Desk::finishClose(Viewer *v, bool dirty) {
       return;
     }
   }
-  if (index(v) >= 0)
+  if (auto peer = partner(v)) {
+    bool follow = !exiting && index(active) >= 0;
     tandem(Unpair);
+    if (follow)
+      activate(peer);
+  }
   v->closing = true;
   v->activate(false);
   v->engine.stop();
@@ -506,6 +521,11 @@ void Desk::closed(Viewer *v) {
   if (v != initial)
     delete v;
   if (docs.empty()) {
+    if (!exiting) {
+      // Closing a document leaves a fresh reader. Only quitting closes the frame.
+      add();
+      return;
+    }
     // Commit only once every save/discard prompt has succeeded.
     previousSession = std::move(exitSession);
     store();
@@ -552,8 +572,9 @@ void Desk::command(int id) {
   case NewTab:
     add();
     break;
-  case CloseTab:
-    close(active);
+  case ClosePDF:
+    if (canCloseTab())
+      close(active);
     break;
   case Quit:
     closeAll();
@@ -613,7 +634,8 @@ void Desk::command(int id) {
     break;
   case HelpKeys:
     MessageBoxW(h,
-                L"Ctrl+O    Open PDF or Tandem file\nCtrl+S    Save a copy\nCtrl+G    Go to "
+                L"Ctrl+T    New tab\nCtrl+W    Close PDF or tab\nCtrl+O    Open PDF or Tandem "
+                L"file\nCtrl+S    Save a copy\nCtrl+G    Go to "
                 L"page\nAlt+Left / Right    Navigation history\nCtrl+F    Find    \u00b7    F3    "
                 L"Next result\nCtrl+D    Bookmark page\nCtrl+Shift+H    Highlight "
                 L"selection\nCtrl+Shift+N    Add note\nCtrl+wheel    Zoom at pointer\nAlt+drag or "

@@ -62,7 +62,7 @@ enum Control {
   Vertical,
   FindStatus,
   NewTab = 200,
-  CloseTab,
+  ClosePDF,
   Quit,
   ClearRecent,
   Undo,
@@ -223,6 +223,7 @@ struct Desk {
   void command(int);
   void open(wstring, bool forceNew = false);
   Viewer *add(Viewer *existing = nullptr);
+  bool canCloseTab() const;
   void close(Viewer *);
   void finishClose(Viewer *, bool);
   void closed(Viewer *);

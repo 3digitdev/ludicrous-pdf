@@ -1016,10 +1016,14 @@ void Viewer::context(POINT p) {
       }
     }
   }
+  AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  item(m, ClosePDF, L"Close PDF\tCtrl+W");
   desk->menuState(m);
   desk->styleMenu(window, m);
   int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, window, nullptr);
   DestroyMenu(m);
+  if (id == ClosePDF)
+    desk->activate(this);
   if (id)
     desk->command(id);
 }
