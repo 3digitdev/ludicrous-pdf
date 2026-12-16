@@ -10,4 +10,4 @@ This early release is locally signed, not notarized by Apple. If macOS blocks th
 
 The app checks for updates when opened and hourly while running. You choose when to install. Use **Ludicrous PDF → Check for Updates…** to check manually. Save edited PDFs before restarting for an update.
 
-Windows and Linux builds are not available yet.
+For Windows 11 x64, download the Setup EXE or extract the entire Windows ZIP from the same GitHub release. Windows preview builds are unsigned.

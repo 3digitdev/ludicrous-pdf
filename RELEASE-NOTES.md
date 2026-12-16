@@ -1,9 +1,11 @@
-# Ludicrous PDF 0.2.0
+# Ludicrous PDF 0.2.1
 
-- Open two PDFs side by side or in separate windows with Tandem. Save pairs, link passages, and use Find in Other PDF to search the companion document for selected text.
-- Select text, add highlights and notes, and save an annotated copy. Undo and redo edits to highlights created during the current session.
-- Combine continuous scrolling with facing pages, pinch to zoom, or zoom with Command-scroll or Control-scroll.
-- Turn pages with the arrow keys, Space, or Shift-Space. Use ⌘← and ⌘→ or ⌘[ and ⌘] to retrace page jumps.
-- Click anywhere in an empty pane to open a PDF.
+- See the text you select in PDF form fields. Use Cmd+A on Mac or Ctrl+A on Windows to select a field’s contents, then type to replace them or press Backspace to clear them.
+- On Mac, use Shift+Arrow to extend a selection and Cmd+Shift+Left or Right to select to the beginning or end of the line. Typing immediately after clicking a field no longer turns the page.
+- When reopening a Tandem pair on Mac, choose which side the current PDF goes on. The pair remembers the arrangement in both split view and separate windows.
 
-Requires macOS 13 or later. Apple Silicon and Intel included. This development release is locally signed and not Apple-notarized; first launch may need approval in System Settings. Windows and Linux are not yet supported. Acrobat-specific JavaScript APIs are not all implemented.
+**Windows 11 x64 preview:** Choose the Setup EXE for a per-user install or extract the entire Windows ZIP for portable use. Both are unsigned.
+
+**macOS 13 or later:** Open the universal DMG for Apple Silicon or Intel. The app is locally signed and not Apple-notarized. First launch may require approval in System Settings.
+
+Some Acrobat-specific JavaScript APIs are not implemented.
