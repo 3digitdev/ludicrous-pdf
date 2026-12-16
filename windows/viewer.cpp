@@ -284,7 +284,9 @@ void Viewer::layout() {
   place(FindNext, sw - 38, row + 28, 28, 28, finding);
   place(FindStatus, 10, row + 29, sw - 85, 26, finding);
   place(Results, 6, row + 61, sw - 12, h - row - 66, finding);
-  place(OpenCenter, sw + (w - sw - 114) / 2, bar + (h - bar - 35) / 2, 114, 35, !pages && !loading);
+  constexpr int openWidth = 200, openHeight = 60;
+  place(OpenCenter, sw + (w - sw - openWidth) / 2, bar + (h - bar - openHeight) / 2,
+        openWidth, openHeight, !pages && !loading);
   if (IsWindowVisible(control(Status)))
     place(Status, sw, bar, w - sw, 32);
   int l = sw + 13, y = h - 56;
@@ -1217,11 +1219,7 @@ LRESULT CALLBACK Viewer::paneProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_MBUTTONDOWN:
     v.desk->activate(&v);
     SetFocus(v.window);
-    if (!v.pages) {
-      v.choose();
-      return 0;
-    }
-    if (v.loading)
+    if (!v.pages || v.loading)
       return 0;
     v.markIndex = -1;
     v.expandedActions = false;

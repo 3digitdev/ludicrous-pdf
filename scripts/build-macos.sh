@@ -32,7 +32,7 @@ for arch in $architectures; do
   esac
   binaries+=("$bin_dir/LudicrousPDF")
 done
-if [ ! -f macos/Resources/AppIcon.icns ] || [ ! -f assets/AppIcon.png ] || [ assets/AppIcon-source.png -nt macos/Resources/AppIcon.icns ] || [ scripts/build-icon.sh -nt macos/Resources/AppIcon.icns ]; then
+if [ ! -f macos/Resources/AppIcon.icns ] || [ ! -f assets/AppIcon.png ] || [ assets/AppIcon-source.png -nt macos/Resources/AppIcon.icns ] || [ scripts/build-icon.sh -nt macos/Resources/AppIcon.icns ] || [ scripts/render-print-shop.swift -nt macos/Resources/AppIcon.icns ]; then
   ./scripts/build-icon.sh
 fi
 if [ "$mode" = "--dev" ]; then
@@ -54,7 +54,7 @@ ditto "$sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$app/
 cp "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
 cp LICENSE "$app/Contents/Resources/LudicrousPDF-LICENSE.txt"
 cp macos/Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-cp assets/AppIcon.png "$app/Contents/Resources/AppIcon.png"
+cp assets/AppIcon.png assets/Rainbow.png "$app/Contents/Resources/"
 cp macos/Info.plist "$app/Contents/Info.plist"
 codesign --force --sign - "$app/Contents/Frameworks/libpdfium.dylib"
 codesign --force --sign - "$app"

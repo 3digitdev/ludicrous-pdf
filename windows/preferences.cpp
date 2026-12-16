@@ -74,6 +74,7 @@ void sync(HWND h, Desk &app) {
   auto &p = app.prefs;
   auto select = [&](int id, int idx) { SendDlgItemMessageW(h, id, CB_SETCURSEL, idx, 0); };
   select(51, p.appearance);
+  select(63, p.rainbowIcon ? 1 : 0);
   int i = int(SendDlgItemMessageW(h, 52, CB_FINDSTRINGEXACT, -1, LPARAM(p.family.c_str())));
   select(52, std::max(0, i));
   select(53, p.size - 11);
@@ -99,6 +100,8 @@ INT_PTR CALLBACK prefsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     };
     for (auto n : {L"System", L"Light", L"Dark"})
       add(51, n);
+    add(63, L"Print Shop");
+    add(63, L"Rainbow");
     std::set<wstring> fonts;
     LOGFONTW lf{};
     lf.lfCharSet = DEFAULT_CHARSET;
@@ -137,6 +140,7 @@ INT_PTR CALLBACK prefsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       p = {};
     else {
       p.appearance = index(51);
+      p.rainbowIcon = index(63) == 1;
       p.family = labelText(GetDlgItem(h, 52));
       p.size = index(53) + 11;
       p.fit = index(55) == 0 ? FitMode::Width : index(55) == 1 ? FitMode::Page : FitMode::Manual;
@@ -198,6 +202,8 @@ void Desk::read() {
   std::string path, title;
   int page;
   while (in >> code >> std::quoted(path)) {
+    if (code == 'I')
+      prefs.rainbowIcon = path == "rainbow";
     if (code == 'S') {
       std::string id;
       if (in >> previousSession.collapsed >> std::quoted(id)) {
@@ -245,6 +251,7 @@ void Desk::store() {
   std::ofstream f(tmp, std::ios::binary);
   f << prefs.appearance << ' ' << prefs.size << ' ' << int(prefs.fit) << ' ' << prefs.sidebar << ' '
     << prefs.links << ' ' << prefs.updates << ' ' << std::quoted(utf8(prefs.family)) << '\n';
+  f << "I " << std::quoted(prefs.rainbowIcon ? "rainbow" : "printShop") << '\n';
   // Append typed records so older settings files still load with restoration enabled.
   if (!prefs.reopen)
     previousSession = {};
@@ -294,6 +301,17 @@ void Desk::colors() {
   icons = CreateFontW(-MulDiv(16, dpi, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                       CLEARTYPE_QUALITY, 0, L"Segoe Fluent Icons");
 }
+void Desk::applyIcon(HWND window) const {
+  auto set = [&](WPARAM kind, int metric) {
+    int size = GetSystemMetricsForDpi(metric, GetDpiForWindow(window));
+    auto icon = LoadImageW(instance, MAKEINTRESOURCEW(prefs.iconResource()), IMAGE_ICON, size, size,
+                           LR_SHARED);
+    if (icon)
+      SendMessageW(window, WM_SETICON, kind, LPARAM(icon));
+  };
+  set(ICON_BIG, SM_CXICON);
+  set(ICON_SMALL, SM_CXSMICON);
+}
 void Desk::appearance() {
   auto old = font, oi = icons;
   auto b = background, p = panel;
@@ -301,6 +319,7 @@ void Desk::appearance() {
   BOOL flag = dark;
   for (auto h : {main, other})
     if (h) {
+      applyIcon(h);
       DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &flag, sizeof(flag));
       menu(h);
       DrawMenuBar(h);

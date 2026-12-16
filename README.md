@@ -15,6 +15,8 @@ Download the file for your computer from the [latest release](https://github.com
 
 The app checks for updates on both platforms. You choose when to install them.
 
+Prefer the original rainbow icon? Choose **Settings → App icon → Rainbow**. This changes the running app’s icon and the About window. The app file and installer keep the Print Shop plaid.
+
 ## Tandem Mode
 
 Tandem Mode pairs two PDFs. Each keeps its own page and zoom level, so you can follow a route on a map without losing your place in the guide.
@@ -23,9 +25,9 @@ Tandem Mode pairs two PDFs. Each keeps its own page and zoom level, so you can f
 
 Try linking a passage in [Silver Lake](samples/Silver%20Lake.pdf) to a spot on [The Larch Loop](samples/The%20Larch%20Loop.pdf).
 
-1. Open **Silver Lake** and click **Start Tandem Mode** in the toolbar. Click the empty pane to open **The Larch Loop**.
+1. Open **Silver Lake** and click **Start Tandem Mode** in the toolbar. Click **Open PDF** in the empty pane and choose **The Larch Loop**.
 2. Select “east ridge” in the guide and choose **Tandem Link**. Select the destination on the map or link to the whole page.
-3. Open either PDF again to return to the pair. On Mac, choose **Left** or **Right** for the file you opened, then click **Open Tandem**. The app remembers your choice.
+3. Open either PDF again. If it belongs to several pairs, choose the companion PDF from the dropdown. On Mac, you can also choose **Left** or **Right** for the file you opened. Click **Open Tandem** to return to the pair or **This PDF Only** to read it on its own.
 
 You can search both PDFs at once or select a phrase in one and choose **Find in Other PDF**. For more room, collapse a pane or move the PDFs into separate windows from the **Tandem** menu. Close one PDF to keep reading the other on its own.
 

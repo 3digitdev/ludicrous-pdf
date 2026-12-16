@@ -155,7 +155,17 @@ final class TandemStore {
     self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Ludicrous PDF/Tandems", isDirectory: true)
   }
-  private struct Entry: Codable { var id: UUID; var paths: [String]; var fileIDs: [String?] }
+  private struct Entry: Codable {
+    var id: UUID
+    var paths: [String]
+    var fileIDs: [String?]
+    var leftIndex: Int?
+  }
+  struct Match {
+    let id: UUID
+    let partner: URL
+    let currentOnLeft: Bool
+  }
   private func entries() -> [Entry] {
     guard let data = try? Data(contentsOf: root.appendingPathComponent("catalog.json")), data.count < 8_000_000 else { return [] }
     return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
@@ -167,7 +177,8 @@ final class TandemStore {
     guard data.count < 8_000_000 else { throw TandemError.message("This workspace has reached its size limit.") }
     try data.write(to: root.appendingPathComponent(workspace.id.uuidString + ".tandem"), options: .atomic)
     var catalog = entries().filter { $0.id != workspace.id }
-    catalog.insert(Entry(id: workspace.id, paths: workspace.documents.map(\.path), fileIDs: workspace.documents.map(\.fileID)), at: 0)
+    catalog.insert(Entry(id: workspace.id, paths: workspace.documents.map(\.path), fileIDs: workspace.documents.map(\.fileID),
+      leftIndex: workspace.leftIndex), at: 0)
     guard catalog.count <= 1000 else { throw TandemError.message("The Tandem library is full. Export an older workspace before creating another.") }
     try JSONEncoder().encode(catalog).write(to: root.appendingPathComponent("catalog.json"), options: .atomic)
   }
@@ -178,12 +189,31 @@ final class TandemStore {
     try workspace.validate()
     return workspace
   }
-  func matches(_ url: URL, limit: Int = 1) -> [TandemWorkspace] {
+  func matches(_ url: URL) -> [Match] {
     let path = url.standardizedFileURL.path
     let fileID = (try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier.map { String(describing: $0) }
-    return entries().lazy.filter { $0.paths.contains(path) || (fileID != nil && $0.fileIDs.contains(fileID)) }
-      .prefix(min(20, max(0, limit)))
-      .compactMap { try? load(root.appendingPathComponent($0.id.uuidString + ".tandem")) }
+    // Keep only menu metadata, even when a PDF belongs to many large workspaces.
+    return entries().compactMap { entry in
+      guard entry.paths.count == 2, entry.fileIDs.count == 2,
+            let current = entry.paths.firstIndex(of: path) ?? fileID.flatMap({ entry.fileIDs.firstIndex(of: $0) })
+      else { return nil }
+      let file = root.appendingPathComponent(entry.id.uuidString + ".tandem")
+      guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+      // Older catalogs stored the side only in the workspace.
+      guard let left = entry.leftIndex ?? (try? load(file).leftIndex) else { return nil }
+      return Match(id: entry.id, partner: URL(fileURLWithPath: entry.paths[1 - current]), currentOnLeft: current == left)
+    }
+  }
+  func workspace(for match: Match, opening url: URL, onLeft: Bool) throws -> TandemWorkspace {
+    var workspace = try load(root.appendingPathComponent(match.id.uuidString + ".tandem"))
+    for i in workspace.documents.indices {
+      if let resolved = workspace.documents[i].resolve() { workspace.documents[i].path = resolved.standardizedFileURL.path }
+    }
+    guard workspace.id == match.id, let current = workspace.index(of: url) else {
+      throw TandemError.message("This PDF no longer belongs to the saved pair.")
+    }
+    workspace.leftDocumentID = workspace.documents[onLeft ? current : 1 - current].id
+    return workspace
   }
   func importWorkspace(_ url: URL) throws -> TandemWorkspace {
     let package = url.pathExtension.lowercased() == "tandempdf"
