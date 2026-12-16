@@ -20,6 +20,7 @@ final class PageCanvas: NSView, NSTextInputClient, NSMenuItemValidation {
   private var controlClick = false
   func cancelContextMenu() { contextGeneration += 1 }
   var onAction: ((String) -> Void)?
+  var canClosePDF: (() -> Bool)?
   var onActivate: (() -> Void)?
   var onPageActivate: ((Int) -> Void)?
   var activePage = 0 {
@@ -323,6 +324,10 @@ final class PageCanvas: NSView, NSTextInputClient, NSMenuItemValidation {
     if let mark = marks.first(where: { $0.rects.contains { rectForMatch($0).insetBy(dx: -3, dy: -3).contains(point) } }) {
       menu.addItem(.separator())
       add(mark.linked ? "Follow Link" : "Edit Note…", "mark:" + mark.id.uuidString)
+    }
+    if canClosePDF?() == true {
+      menu.addItem(.separator())
+      add("Close PDF", "closePDF")
     }
     return menu
   }
