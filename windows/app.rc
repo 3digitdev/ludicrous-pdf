@@ -2,8 +2,8 @@
 1 ICON "LudicrousPDF.ico"
 2 ICON "Rainbow.ico"
 1 VERSIONINFO
- FILEVERSION 0,2,2,0
- PRODUCTVERSION 0,2,2,0
+ FILEVERSION 0,3,0,0
+ PRODUCTVERSION 0,3,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS VS_FF_PRERELEASE
  FILEOS VOS_NT_WINDOWS32
@@ -15,9 +15,9 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "Max Bussiere"
    VALUE "FileDescription", "Ludicrous PDF"
-   VALUE "FileVersion", "0.2.2.0"
+   VALUE "FileVersion", "0.3.0.0"
    VALUE "ProductName", "Ludicrous PDF"
-   VALUE "ProductVersion", "0.2.2 Windows Preview"
+   VALUE "ProductVersion", "0.3.0 Windows Preview"
    VALUE "OriginalFilename", "LudicrousPDF.exe"
    VALUE "LegalCopyright", "Copyright (C) Max Bussiere 2026"
   END
@@ -68,7 +68,7 @@ FONT 9,"Segoe UI"
 BEGIN
  CONTROL "",60,"Static",SS_ICON | SS_CENTERIMAGE,79,9,72,58
  CTEXT "Ludicrous PDF",61,5,68,220,19
- CTEXT "0.2.2   |   Windows Preview   |   x64",-1,5,90,220,13
+ CTEXT "0.3.0   |   Windows Preview   |   x64",-1,5,90,220,13
  CTEXT "Copyright (C) Max Bussiere 2026",-1,5,106,220,13
  DEFPUSHBUTTON "OK",IDOK,88,128,54,17
 END
