@@ -41,7 +41,28 @@ d=open_pdf(str(fixture).encode(),None,Host()); assert d
 try:
  assert select(d,0)
  assert state(d).flags & 64 and state(d).flags & 128 and not state(d).flags & 2
- assert focus(d,b'Name') and all_text(d)
+ assert focus(d,b'Name')
+ # Confirm a real field selection changes the background, not just the caret.
+ def field_pixels():
+  pixels=data(render(d,612,792))
+  return [pixels[i:i+3] for y in range(233,255)
+          for i in range((y*612+54)*4,(y*612+88)*4,4)]
+ normal=field_pixels()
+ assert all_text(d)
+ highlighted=field_pixels()
+ def area(a,b):
+  return sum(max(abs(x-y) for x,y in zip(p,q))>64 for p,q in zip(a,b))
+ assert area(normal,highlighted)>110, 'Field selection has no visible background'
+ key=bind('brick_input',C.c_int,C.c_void_p,C.c_int,C.c_double,C.c_double,C.c_int,C.c_int)
+ key(d,3,0,0,39,0) # right arrow collapses the selection
+ assert not data(selected(d)) and area(normal,field_pixels())<65
+ key(d,1,55,548,0,0)
+ key(d,0,69,548,0,64)
+ assert data(selected(d))==b'Ad' and area(normal,field_pixels())>90
+ key(d,2,69,548,0,0)
+ assert data(selected(d))==b'Ad' and area(normal,field_pixels())>90
+ assert all_text(d)
+ print('PASS visible field selection on drag, select all and arrow key clearing')
  assert state(d).flags & 1 and state(d).flags & 2 and state(d).flags & 4
  assert data(selected(d))==b'Ada'
  replace(d,text('')); all_text(d); assert data(selected(d))==b''

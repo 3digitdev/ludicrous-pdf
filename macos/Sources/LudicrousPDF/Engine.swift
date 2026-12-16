@@ -527,7 +527,9 @@ final class PDFEngine {
         let uri = string(brick_link_uri(document, location.x, location.y))
         if !uri.isEmpty { deliver { [self] in onURI?(uri) } }
       }
-      if kind != 0 { paint(document: document) }
+      // Dragging inside a form field changes PDFium's selection before mouse-up.
+      // Ordinary text drags return above and hover never triggers a render.
+      if kind != 0 || (flags & 64 != 0 && type >= 0) { paint(document: document) }
       if let completion { deliver { completion(Int(type)) } }
     }
     if kind == 0 { worker.enqueueLatest(key: batch, work) } else { worker.enqueue(work) }

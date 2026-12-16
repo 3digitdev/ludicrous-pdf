@@ -1,5 +1,6 @@
-"""Build the x64 Windows engine and run the shared PDF tests."""
+"""Build the native x64 viewer and run headless and desktop checks."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -18,6 +19,9 @@ if __name__ == "__main__":
     if not python.exists():
         run(sys.executable, "-m", "venv", python.parents[1])
     run(python, "-m", "pip", "install", "reportlab==4.4.9", "pypdf==7.4.0")
-    run("cmake", "-S", "windows", "-B", build, "-A", "x64", f"-DPython3_EXECUTABLE={python}")
+    # An x64 developer shell can also use the standalone MSVC toolchain.
+    platform = [] if os.environ.get("CMAKE_GENERATOR") == "Ninja Multi-Config" else ["-A", "x64"]
+    run("cmake", "-S", "windows", "-B", build, *platform,
+        "-DCMAKE_TRY_COMPILE_CONFIGURATION=Release", f"-DPython3_EXECUTABLE={python}")
     run("cmake", "--build", build, "--config", "Release", "--parallel")
     run("ctest", "--test-dir", build, "-C", "Release", "--output-on-failure", "--no-tests=error")

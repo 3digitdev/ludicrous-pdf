@@ -2,6 +2,22 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
+  private struct SavedReader: Codable {
+    var path: String
+    var position: TandemPosition
+    var sidebar: Bool
+    var group: Int
+    var selected: Bool
+    var selectedInGroup: Bool
+    var workspace: UUID?
+    var side: Int?
+    var collapsed: Int?
+  }
+  private var savesSession: Bool {
+    !CommandLine.arguments.contains {
+      $0 == "--snapshot" || ($0.hasPrefix("--") && $0.hasSuffix("-smoke")) || $0 == "--tandem-performance"
+    }
+  }
   private var readers: [ReaderWindow] = []
   private weak var lastActive: ReaderWindow?
   private var pendingURLs: [URL] = []
@@ -32,9 +48,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     reader.onDroppedURLs = { [weak self, weak reader] urls in
       self?.openURLs(urls, relativeTo: reader, newTabs: true)
     }
+    reader.onWillClose = { [weak self] closing in
+      guard let self, savesSession else { return }
+      // Closing the final window can precede applicationShouldTerminate.
+      let live = readers.filter { !$0.isClosing }
+      if let pair = closing.tandem {
+        guard !pair.readers.contains(where: { $0.isClosing }),
+              live.allSatisfy({ $0.tandem === pair }) else { return }
+      } else if live.count != 1 { return }
+      saveSession(live)
+    }
     reader.onClosed = { [weak self] closed in self?.readers.removeAll { $0 === closed } }
     reader.onDocumentOpened = { [weak self, weak reader] url in
       guard let self, let reader else { return }
+      if reader.launchPosition != nil { return }
       recentDocuments.record(url)
       if reader.tandem == nil && reader.tandemReady == nil { suggestTandem(for: reader, url: url) }
       if startupPending > 0 {
@@ -100,7 +127,111 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       }
     } else if args.contains("--snapshot") {
       capture(reader)
+    } else if savesSession {
+      restoreSession(in: reader)
     }
+  }
+
+  private func saveSession(_ documents: [ReaderWindow]) {
+    guard savesSession, AppSettings.shared.reopenPDFs else { return }
+    let active = activeReader
+    var saved: [SavedReader] = []
+    var visited = Set<ObjectIdentifier>()
+    var group = 0
+    for reader in documents {
+      let windows = reader.window?.tabbedWindows ?? []
+      let tabs = windows.compactMap { $0.windowController as? ReaderWindow }
+      for tab in (tabs.isEmpty ? [reader] : tabs) {
+        guard documents.contains(where: { $0 === tab }),
+              visited.insert(ObjectIdentifier(tab)).inserted, let url = tab.info?.url else { continue }
+        let pair = tab.tandem
+        saved.append(SavedReader(path: url.standardizedFileURL.path, position: tab.sessionPosition,
+          sidebar: tab.contentsVisible, group: group, selected: tab === active,
+          selectedInGroup: tab.window?.tabGroup?.selectedWindow === tab.window,
+          workspace: pair?.workspace.id, side: pair?.index(of: tab), collapsed: pair?.collapsed))
+      }
+      group += 1
+    }
+    AppSettings.shared.sessionData = saved.isEmpty ? nil : (try? JSONEncoder().encode(Array(saved.prefix(32))))
+  }
+
+  private func restoreSession(in first: ReaderWindow) {
+    guard let data = AppSettings.shared.sessionData, data.count <= 2_000_000 else { return }
+    TandemStore.io.async { [weak self, weak first] in
+      guard let saved = try? JSONDecoder().decode([SavedReader].self, from: data), saved.count <= 32 else { return }
+      let available = saved.filter { item in
+        let url = URL(fileURLWithPath: item.path)
+        guard item.path.hasPrefix("/"), url.pathExtension.lowercased() == "pdf",
+              (0...3).contains(item.position.rotation), item.position.zoom.isFinite,
+              item.position.zoom > 0, item.position.zoom <= 100 else { return false }
+        return (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+      }
+      let store = TandemStore.shared
+      var pairs: [UUID: TandemWorkspace] = [:]
+      for item in available where item.side == 0 {
+        guard let id = item.workspace,
+              let other = available.first(where: { $0.workspace == id && $0.side == 1 }),
+              var workspace = try? store.load(store.root.appendingPathComponent(id.uuidString + ".tandem")),
+              workspace.id == id, workspace.documents.count == 2,
+              workspace.documents.map(\.path) == [item.path, other.path] else { continue }
+        workspace.positions = [item.position, other.position]
+        pairs[id] = workspace
+      }
+      let workspaces = pairs
+      DispatchQueue.main.async {
+        guard let self, let first, !first.isClosing, first.info == nil, !first.isOpening,
+              self.readers.count == 1, AppSettings.shared.reopenPDFs else { return }
+        self.reopen(available, workspaces: workspaces, in: first)
+      }
+    }
+  }
+
+  private func reopen(_ entries: [SavedReader], workspaces: [UUID: TandemWorkspace], in first: ReaderWindow) {
+    var anchors: [Int: NSWindow] = [:]
+    var groupSelections: [NSWindow] = []
+    weak var selected: ReaderWindow?
+    var usedFirst = false
+    for entry in entries {
+      let workspace = entry.workspace.flatMap { workspaces[$0] }
+      if workspace != nil && entry.side == 1 { continue }
+      let reader = usedFirst ? makeReader() : first
+      usedFirst = true
+      let url = URL(fileURLWithPath: entry.path)
+      reader.isOpening = true
+      reader.launchPosition = entry.position
+      if let workspace {
+        let rightActive = entries.contains { $0.workspace == workspace.id && $0.side == 1 && $0.selected }
+        if rightActive || entry.selected { selected = reader }
+        reader.window?.tabbingMode = .disallowed
+        reader.tandemReady = { [weak self, weak reader] in
+          guard let self, let reader, !reader.isClosing else { return }
+          reader.tandemReady = nil
+          let urls = workspace.documents.map { URL(fileURLWithPath: $0.path) }
+          self.installWorkspace(workspace, urls: urls, primary: reader) { session in
+            session.activate(session.readers[rightActive ? 1 : 0])
+            if let hidden = entry.collapsed, (0...1).contains(hidden) { session.collapse(hidden) }
+            if rightActive || entry.selected {
+              session.activeReader.presentationWindow?.makeKeyAndOrderFront(nil)
+            } else {
+              let active = selected?.tandem?.activeReader ?? selected
+              active?.presentationWindow?.makeKeyAndOrderFront(nil)
+            }
+          }
+        }
+      } else {
+        if entry.selected { selected = reader }
+        if let window = reader.window {
+          if let anchor = anchors[entry.group] { anchor.addTabbedWindow(window, ordered: .above) }
+          anchors[entry.group] = window
+          if entry.selectedInGroup { groupSelections.append(window) }
+        }
+        reader.setContentsVisible(entry.sidebar)
+      }
+      reader.showWindow(nil)
+      reader.open(url)
+    }
+    for window in groupSelections { window.tabGroup?.selectedWindow = window }
+    (selected ?? first).window?.makeKeyAndOrderFront(nil)
   }
   private func openURLs(_ urls: [URL], relativeTo base: ReaderWindow? = nil, newTabs: Bool = false) {
     var anchor = base ?? activeReader
@@ -136,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
   private func confirmQuit(_ documents: [ReaderWindow], index: Int) {
     guard index < documents.count else {
+      saveSession(documents.filter { !$0.isClosing })
       var remaining = documents.count
       for reader in documents {
         reader.engine.shutdown {

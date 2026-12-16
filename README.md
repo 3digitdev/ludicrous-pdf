@@ -1,6 +1,6 @@
 # Ludicrous PDF
 
-A fast, open-source PDF viewer for macOS. Built with Swift, AppKit, and PDFium, with support for embedded JavaScript and fillable forms.
+A fast, open-source PDF viewer for macOS and Windows 11. The native Swift/AppKit and Win32/Direct2D readers share a PDFium engine with embedded JavaScript and fillable forms.
 
 ## Install
 
@@ -8,7 +8,7 @@ A fast, open-source PDF viewer for macOS. Built with Swift, AppKit, and PDFium, 
 
 Requires macOS 13 or later. Apple Silicon and Intel are included. This early release is locally signed, not Apple-notarized; macOS may require [first-launch approval](https://support.apple.com/en-us/102445).
 
-The [Windows x64 port](docs/WINDOWS.md) is in development. Windows and Linux downloads are not yet available.
+For the [Windows 11 x64 preview](docs/WINDOWS.md), choose the Setup EXE or Windows ZIP from the [same release](https://github.com/3digitdev/ludicrous-pdf/releases/latest). Setup installs for the current user. For the portable version, extract the whole ZIP and open LudicrousPDF.exe. Windows builds are unsigned.
 
 ## Features
 

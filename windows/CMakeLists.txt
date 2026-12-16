@@ -1,7 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
-project(LudicrousPDF LANGUAGES CXX)
-if(NOT WIN32 OR NOT CMAKE_VS_PLATFORM_NAME STREQUAL "x64")
-  message(FATAL_ERROR "Use the Visual Studio generator with -A x64")
+project(LudicrousPDF VERSION 0.2.0 LANGUAGES CXX RC)
+# Ship the runtime inside each module. The C API returns owning buffers to
+# brick_core for disposal, so allocations never cross CRT boundaries.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if(NOT WIN32 OR NOT MSVC OR NOT MSVC_CXX_ARCHITECTURE_ID STREQUAL "x64")
+  message(FATAL_ERROR "Use MSVC x64 (Visual Studio or Ninja Multi-Config)")
 endif()
 
 # Match scripts/fetch-pdfium.sh. Keep Windows binaries out of the Mac vendor tree.
@@ -23,6 +26,19 @@ add_custom_command(TARGET brick_core POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "$<TARGET_FILE:pdfium>" "$<TARGET_FILE_DIR:brick_core>" VERBATIM)
 
+add_library(viewer STATIC chrome.cpp viewer.cpp engine.cpp editing.cpp desktop.cpp preferences.cpp workspace.cpp)
+target_compile_definitions(viewer PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(viewer PUBLIC brick_core d2d1 comctl32 comdlg32 ole32 shell32 shlwapi dwmapi uxtheme windowsapp winhttp bcrypt)
+add_executable(LudicrousPDF WIN32 main.cpp viewer.manifest app.rc)
+target_link_libraries(LudicrousPDF PRIVATE viewer)
+
+# A local, self-contained app folder with the runtime and its notices.
+install(TARGETS LudicrousPDF brick_core RUNTIME DESTINATION .)
+install(FILES "$<TARGET_FILE:pdfium>" ../samples/wayfarer-character-sheet.pdf DESTINATION .)
+install(FILES ../LICENSE DESTINATION . RENAME LICENSE.txt)
+install(FILES "${pdfium_win_SOURCE_DIR}/LICENSE" DESTINATION . RENAME PDFium-LICENSE.txt)
+install(DIRECTORY "${pdfium_win_SOURCE_DIR}/licenses" DESTINATION .)
+
 include(CTest)
 if(BUILD_TESTING)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
@@ -34,4 +50,17 @@ if(BUILD_TESTING)
     set_tests_properties(${name} PROPERTIES TIMEOUT 90
       ENVIRONMENT "BRICK_TEST_LIBRARY=$<TARGET_FILE:brick_core>")
   endforeach()
+  add_test(NAME windows_save COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/save_test.py" "$<TARGET_FILE:brick_core>")
+  set_tests_properties(windows_save PROPERTIES TIMEOUT 30)
+
+  add_executable(desktop_test desktop_test.cpp viewer.manifest app.rc)
+  target_link_libraries(desktop_test PRIVATE viewer psapi dxgi)
+  add_test(NAME desktop_smoke COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>")
+  add_test(NAME desktop_features COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>" --features)
+  add_test(NAME desktop_session COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>" --session)
+  set_tests_properties(desktop_smoke desktop_features desktop_session PROPERTIES TIMEOUT 45 LABELS desktop)
 endif()

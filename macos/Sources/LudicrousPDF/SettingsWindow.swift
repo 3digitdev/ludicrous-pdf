@@ -7,12 +7,13 @@ final class SettingsWindow: NSWindowController {
   private let size = NSPopUpButton()
   private let fit = NSPopUpButton()
   private let sidebar = NSButton(checkboxWithTitle: "Show contents sidebar in new tabs", target: nil, action: nil)
+  private let reopen = NSButton(checkboxWithTitle: "Reopen PDFs from the last session", target: nil, action: nil)
   private let links = NSButton(checkboxWithTitle: "Ask before opening external links", target: nil, action: nil)
   private let updates = NSButton(checkboxWithTitle: "Check for updates on open and hourly", target: nil, action: nil)
   private let preview = NSTextField(labelWithString: "The quick brown fox jumps over the lazy dog.")
 
   init() {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 475),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 515),
       styleMask: [.titled, .closable], backing: .buffered, defer: false)
     window.title = "Settings"
     window.tabbingMode = .disallowed
@@ -27,7 +28,7 @@ final class SettingsWindow: NSWindowController {
       control.target = self
       control.action = #selector(update(_:))
     }
-    for control in [sidebar, links, updates] { control.target = self; control.action = #selector(update(_:)) }
+    for control in [sidebar, links, updates, reopen] { control.target = self; control.action = #selector(update(_:)) }
     preview.lineBreakMode = .byTruncatingTail
     preview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     let note = NSTextField(wrappingLabelWithString: "Font settings apply to the interface. PDF text uses the document’s fonts.")
@@ -45,6 +46,7 @@ final class SettingsWindow: NSWindowController {
       [NSGridCell.emptyContentView, sidebar],
       [NSGridCell.emptyContentView, links],
       [NSGridCell.emptyContentView, updates],
+      [NSGridCell.emptyContentView, reopen],
       [NSGridCell.emptyContentView, reset],
     ])
     grid.rowSpacing = 18
@@ -73,6 +75,7 @@ final class SettingsWindow: NSWindowController {
     fit.selectItem(at: AppSettings.PageFit.allCases.firstIndex(of: settings.defaultFit) ?? 0)
     sidebar.state = settings.showSidebar ? .on : .off
     links.state = settings.confirmLinks ? .on : .off
+    reopen.state = settings.reopenPDFs ? .on : .off
     updates.state = settings.checkUpdates ? .on : .off
     preview.font = settings.font()
   }
@@ -83,6 +86,7 @@ final class SettingsWindow: NSWindowController {
     if sender === fit { settings.defaultFit = AppSettings.PageFit.allCases[fit.indexOfSelectedItem] }
     if sender === sidebar { settings.showSidebar = sidebar.state == .on }
     if sender === links { settings.confirmLinks = links.state == .on }
+    if sender === reopen { settings.reopenPDFs = reopen.state == .on }
     if sender === updates { settings.checkUpdates = updates.state == .on }
     preview.font = settings.font()
   }

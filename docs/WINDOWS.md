@@ -1,6 +1,6 @@
 # Ludicrous PDF on Windows
 
-Start from the same repository as the Mac app. The baseline is macOS 0.2.0. The Windows bootstrap builds the C++ engine and runs headless tests. The first Windows desktop window is the next milestone. No Windows release has been scheduled.
+Start from the same repository as the Mac app. The baseline is macOS 0.2.0. The Windows build includes the shared C++ engine, a native Win32 and Direct2D reader, editing, Tandem and automated headless and desktop tests. Use a single GitHub release for the Mac and Windows downloads for each version.
 
 ## Start on the PC
 
@@ -12,11 +12,56 @@ cd ludicrous-pdf
 python windows/check.py
 ```
 
-If you already cloned the repo, fetch origin and switch to `windows/bootstrap` in a clean checkout. Once merged, use main. Open the repository root as the primary local project in Codex. Start a new chat and paste this:
+The default is the Visual Studio x64 generator. In an x64 MSVC developer shell with the SDK and Ninja, set `$env:CMAKE_GENERATOR = "Ninja Multi-Config"` before running the same check. Use a fresh build directory when changing generators.
 
-> Read AGENTS.md and docs/WINDOWS.md. Work on the native Windows port in this checkout. Inspect the current branch and any existing work first. Run python windows/check.py, resolving any missing Windows prerequisites with me if needed. Implement the first desktop milestone below, build it, launch it on this PC, and verify the sample PDF, keyboard history, responsiveness and cleanup. Keep working through failures. Report actual results and any untested behavior. Preserve the Mac app and shared test coverage. Stop before publishing a release.
+The check creates an isolated venv, downloads and verifies PDFium with V8 (chromium/8206), builds Release and runs CTest. Keep pdfium.dll and brick_core.dll beside the executable. Run these commands from the repository root on a Windows desktop.
 
-The check creates an isolated venv, configures CMake, downloads and verifies PDFium with V8 (chromium/8206), builds Release and runs CTest. Outputs are under `tmp/windows/Release`. Keep pdfium.dll and brick_core.dll beside the executable. Clear just the CMake build directory if changing generators. CI uses the same command on windows-2025. For one test after building, use `ctest --test-dir tmp/windows -C Release -R editing --output-on-failure`.
+```powershell
+.\tmp\windows\Release\LudicrousPDF.exe ".\samples\wayfarer-character-sheet.pdf"
+ctest --test-dir tmp/windows -C Release -L desktop --output-on-failure
+.\tmp\windows-venv\Scripts\python.exe windows/desktop_test.py tmp/windows/Release/desktop_test.exe --profile
+```
+
+To stage an application folder, run `cmake --install tmp/windows --config Release --prefix tmp/preview`. Keep the two DLLs and bundled notices with the executable. The C++ runtime is statically linked. No additional redistributable is required.
+
+## Install, remove and update
+
+On Windows 11 x64, use the Setup EXE from the [shared release](https://github.com/3digitdev/ludicrous-pdf/releases/latest). This preview is unsigned. Check the SHA-256 digest against the Windows checksum file. Installation is per user under `%LOCALAPPDATA%\Programs\Ludicrous PDF`. Setup adds a Start menu entry. The desktop shortcut is optional, as is PDF registration in Open with. Windows keeps the existing default reader.
+
+Close the viewer before upgrading. Run the newer installer to update in place. Use Windows Settings > Apps > Installed apps > Ludicrous PDF > Uninstall to remove it. Settings, bookmarks and saved pairs live outside the install folder and are retained. To use the portable edition, extract the whole Windows ZIP and open LudicrousPDF.exe. The portable app shares the same local settings.
+
+## Build and publish Windows packages
+
+After the Release checks, use Python 3.13 and [Inno Setup 7](https://jrsoftware.org/isinfo.php) with ISCC.exe on PATH or in tmp/inno. Use the official GitHub CLI for publication.
+
+```powershell
+python windows/package.py
+python -X utf8 windows/setup_test.py
+python windows/publish.py
+python windows/publish.py --upload
+```
+
+The packaging script stages a clean CMake install, checks file types, version and runtime dependencies, compiles Setup, verifies the ZIP and writes the Windows checksums under dist/windows. The installer test uses a unique test identity, a temporary folder and isolated shortcut and registry paths. On a restricted runner, --files-only skips all registry operations and does not validate Windows Settings or file associations.
+
+For each new release, align the version in windows/CMakeLists.txt, windows/app.rc, the update check and the Mac bundle. Publish the Mac build with the existing Mac release process. Run the Windows publish commands above against the same tag. The first checks the release without changing it. The second uploads only missing Windows assets. It verifies all new SHA-256 digests and checks the original Mac assets remain intact. It never creates a tag, replaces an existing asset, edits release notes or modifies the signed Mac feed. Keep the tested packages for retries because rebuilding the installer can change its digest.
+
+## Using the Windows preview
+
+- Open a PDF from the command line, drop files onto the window, press Ctrl+O or click the empty pane. Ctrl+T opens a tab, Ctrl+Tab switches tabs and Ctrl+W closes the current tab. Each tab has its own close button. Menus and tabs follow the selected appearance. Invalid files and password-protected PDFs show an explanation.
+- Ctrl+G or Ctrl+L focuses the page number. Enter accepts a valid page. Escape restores the current number. Use arrows, Page Up/Down or Space/Shift+Space for page turns. Alt+Left/Right and Ctrl+[/] traverse a per-document history of up to 256 entries.
+- Use View or the floating controls to choose Fit Width, Fit Page, Actual Size, Single, Continuous and Facing Pages. Ctrl+0 fits a page. Ctrl+wheel zooms around the pointer. Middle drag or Alt+drag pans. Ctrl+Shift+L/R rotates the view. F11 toggles full screen.
+- The sidebar shows Contents or local Bookmarks. Ctrl+D adds a bookmark. Select a bookmark and press F2 to rename it. Ctrl+F opens Find with context previews and Match Case. F3 and Shift+F3 move between matches. Ctrl+E finds selected text. Search in Browser asks for confirmation before sending a Google query.
+- Click fields to fill forms. Drag to select printed text, double-click a word or Shift-click to extend. Use Ctrl+Shift+H for a highlight and Ctrl+Shift+N for a note. Select an annotation to edit or delete it. Changes to new highlights support Undo and Redo. Ctrl+S saves a separate PDF copy. The viewer prompts before discarding unsaved changes.
+- Choose **Tandem > Open Tandem** and open a PDF in each pane. Use Ctrl+J to switch, the pane buttons to collapse or restore, or **Separate Windows**. Select a passage, click **Tandem Link**, then choose text or a page in the other pane. Confirm with **Link to This Page** or **Link to Selected Text**. Escape cancels. Click linked text for **Jump to link (p.2)** (with the destination page number) and **Delete link**. Ctrl+click follows a link. Ctrl+Alt+[ returns. Drag the floating page links button to move it. **Tandem > Links & Notes** opens a resizable list. Double-click a row or choose **Open Selected** to jump to its destination. In Find, choose **This PDF**, **Other PDF** or **Both**. Each match opens in its own pane. The expanded text selection menu includes **Find in Other PDF**. PDF annotation notes remain separate from Tandem links.
+- **Save Workspace As** writes a version 1 `.tandem` reference. **Export Tandem** creates a new `.tandempdf` directory with edited PDF copies. Choose a new name for each export. Drop the directory onto the viewer or open its `manifest.tandem`. Windows prompts for missing PDFs when opening Mac references. Local settings, recent paths, bookmarks and pairs live in `%LOCALAPPDATA%\Ludicrous PDF`.
+- **Settings > Settings** (Ctrl+,) follows the Mac defaults. Choose System, Light or Dark, an installed font or System, 11 to 20 pt (default 13), and Fit Width (default), Fit Page or Actual Size for new documents. Sidebar, external-link confirmation, and update checks at launch and hourly default to on. Restore Defaults resets those preferences. The preview checks GitHub releases for Windows assets. It does not install updates or use Sparkle.
+- **Help** includes shortcuts and About. The window and executable use the Ludicrous PDF icon from the Mac app.
+
+## Verification
+
+The desktop tests use the same window procedures and renderer as the viewer. `desktop_smoke` checks composed pixels, control state, history, errors, resize, rapid paging and shutdown. `desktop_features` checks menus, icon, preferences, outline expansion, tab suspension with unsaved edits, form and annotation persistence, selection without rasterization, layouts, tab close buttons, scoped Tandem search, suspension during a scan, link creation, inline actions, link history, inspector navigation, narrow pane layout, export, reopen and window placement. The driver uses temporary files and a separate preferences store. Each process has a 30-second timeout and each desktop CTest has a 45-second timeout. Use `ctest --test-dir tmp/windows -C Release -LE desktop --output-on-failure` for the headless checks.
+
+The optional profile defaults to the sample and generated 642- and 1,926-page color fixtures. Supply local PDF paths after `--profile` to substitute representative files. Use PDFs with at least two pages. Each runs in a new process. Startup includes window creation and the first paint. Reopen uses the same process. Jump latency ends at successful Direct2D EndDraw. The active UI timer gap includes the test's synchronous burst of 80 key commands. Private bytes and local GPU use are sampled. Working-set peak comes from Windows. After 2.5 seconds of settling, the test measures eight seconds each at rest and minimized, then restores the window, measures continuous and facing layouts, checks selection, times a search for "page" and closes the window. Keep private PDFs and their contents out of source control and CI.
 
 ## First desktop milestone
 
@@ -47,9 +92,9 @@ Use optimized builds on the same PC with the same DPI, viewport, zoom and PDFs. 
 
 Use the Mac cache limits as starting bounds: 24 million retained pixels solo, 12 million per Tandem pane, at most 12 resident page images. Count GPU copies separately. Selection alone should trigger zero PDF page rasterizations. Compare against the previous Windows build. Record the first run as a baseline. Mac observations in [DEVELOPMENT.md](DEVELOPMENT.md) are context, not Windows thresholds.
 
-## After the first window
+## Current limits and release work
 
-- Bring over tabs, file drop, recent documents, outline/bookmarks, cancellable search, rotation, independent continuous/facing layouts and pointer-anchored zoom. Keep inactive tabs cheap.
-- Support form input, clipboard permissions, timers, selection, annotation editing, undo and Save Copy. Match AppColors.swift orange (sRGB 1, 0.76, 0.57 with 0.32 normal and 0.48 active opacity). Validate password fields and keyboard accessibility.
-- Port Tandem using TandemModels.swift, TandemSession.swift and macos/Tests/TandemTests.swift. Match version 1 JSON, identifiers, dates and bounds. Preserve Mac bookmark data as opaque metadata and allow Windows users to relink missing paths. Round-trip .tandem references and portable .tandempdf packages on both OSes. Cover split/separate windows, active pane routing, saved positions, cross-document links, notes, and Find in Other PDF. Keep browser search separate.
-- Before distribution, choose a Windows installer, signing and update strategy. Include PDFium and third-party license notices. Verify installation, open-with, upgrades and uninstall on a clean PC. The existing publish.sh, Sparkle feed and Keychain credentials are Mac-only.
+- The PDFium scheduler uses one dedicated thread for all documents. Rendering, callbacks, search and teardown stay off the window thread. Up to 12 tiles share an 8-million-pixel frame budget, or 4 million per paired pane. A displayed, pending and in-progress frame together fit within the Mac retained-pixel budgets. Direct2D copies are separate. Hidden panes discard their surfaces and suspend PDF work. Search limits results to 5,000 per document and the interface supports up to 32 tabs.
+- Selection covers the active page. Printing and some Acrobat-specific JavaScript APIs are outside the Mac baseline. Continuous scrollbar position is estimated from the current row for mixed-size pages. The Windows release checker has no signed installation channel.
+- Verify Mac-to-Windows-to-Mac workspace exchange on real hardware, precision touchpad and pen behavior, accessibility, and mixed-DPI monitors. Windows tests exercise the version 1 format but do not execute Swift.
+- Before distribution, choose an installer and signing and update strategy, and verify open-with, upgrades and uninstall on a clean PC. Keep publish.sh, the Sparkle feed and Keychain credentials Mac-only.
