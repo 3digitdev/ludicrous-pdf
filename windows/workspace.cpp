@@ -910,7 +910,7 @@ struct Internet {
 };
 int latestWindows() {
   Internet session{
-      WinHttpOpen(L"LudicrousPDF/0.2.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+      WinHttpOpen(L"LudicrousPDF/0.2.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
   require(session.h);
   WinHttpSetTimeouts(session.h, 3000, 3000, 4000, 5000);
   Internet host{WinHttpConnect(session.h, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0)};
@@ -940,7 +940,7 @@ int latestWindows() {
     if (first == wstring::npos ||
         swscanf_s(tag.c_str() + first, L"%d.%d.%d", &major, &minor, &patch) != 3)
       continue;
-    if (std::tuple(major, minor, patch) <= std::tuple(0, 2, 1))
+    if (std::tuple(major, minor, patch) <= std::tuple(0, 2, 2))
       continue;
     for (auto asset : release.GetNamedArray(L"assets")) {
       auto name = stringOf(asset.GetObject(), L"name");

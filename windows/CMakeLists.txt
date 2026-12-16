@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(LudicrousPDF VERSION 0.2.1 LANGUAGES CXX RC)
+project(LudicrousPDF VERSION 0.2.2 LANGUAGES CXX RC)
 # Ship the runtime inside each module. The C API returns owning buffers to
 # brick_core for disposal, so allocations never cross CRT boundaries.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
