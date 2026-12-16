@@ -4,29 +4,36 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Ludicrous PDF</title>
         <item>
-            <title>0.2.2</title>
-            <pubDate>Wed, 16 Dec 2026 12:13:57 -0600</pubDate>
+            <title>0.3.0</title>
+            <pubDate>Wed, 16 Dec 2026 15:46:33 -0600</pubDate>
             <link>https://github.com/3digitdev/ludicrous-pdf</link>
-            <sparkle:version>4</sparkle:version>
-            <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
+            <sparkle:version>5</sparkle:version>
+            <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown"><![CDATA[# Ludicrous PDF 0.2.2
+            <description sparkle:format="markdown"><![CDATA[# Ludicrous PDF 0.3.0
 
-- Press Cmd+W on Mac or Ctrl+W on Windows, or right-click a PDF and choose **Close PDF**. Closing the last PDF leaves an empty reader ready for another file.
-- Close either side of a Tandem pair to keep the other PDF open in single mode, on the same page. This works in split view and separate windows.
-- On Mac, Cmd+T opens and selects a new tab in the current window, including restored Tandem windows.
-- On Windows, Ctrl+W also closes a new tab or a tab that’s still loading.
+- Windows can now install updates from the reader. It checks at launch and hourly by default. Choose **Install Update** to download and verify the installer, update the app and restart, or **Remind Me Later** to wait.
+- When a PDF belongs to several saved Tandem pairs, choose its companion from a dropdown. You can also open just the PDF you picked.
+- The **Open PDF** button is larger. Clicking elsewhere in an empty pane no longer opens the file picker.
+- **Print Shop** is the new default app icon. Prefer the original? Choose **Rainbow** in Settings.
+- On Windows, Ctrl+A selects the text in the active PDF form field. Backspace deletes once even when Windows sends both a key event and a character for the same press.
 
-**Windows 11 x64 preview:** Choose the Setup EXE for a per-user install or extract the entire Windows ZIP for portable use. Both are unsigned.
+**Windows 11 x64 preview**
 
-**macOS 13 or later:** Open the universal DMG for Apple Silicon or Intel. The app is locally signed and not Apple-notarized. First launch may require approval in System Settings.
+Upgrading from 0.2.x? Close the reader and run the Setup EXE once to get in-app updates. For portable use, extract the entire Windows ZIP. Installing an update from a portable copy creates a separate installation for your account and leaves the portable folder untouched.
+
+The app verifies signed update information. The installer has no Windows publisher certificate, so Windows may show an unknown publisher warning.
+
+**macOS 13 or later**
+
+Open the universal DMG for Apple Silicon or Intel. The app is locally signed and has not been notarized by Apple. First launch may require approval in System Settings.
 
 Some Acrobat-specific JavaScript APIs are not implemented.
 ]]></description>
-            <enclosure url="https://github.com/3digitdev/ludicrous-pdf/releases/download/v0.2.2/Ludicrous.PDF.zip" length="34174605" type="application/octet-stream" sparkle:edSignature="5VDO7GVK7N2YwMn8SV9tLic6qyOPz0zBpblOBpEdZCvVFlnddUTavjlQIQb4dZujJVunThQf+Bhu/CV4hn27Aw=="></enclosure>
+            <enclosure url="https://github.com/3digitdev/ludicrous-pdf/releases/download/v0.3.0/Ludicrous.PDF.zip" length="38520503" type="application/octet-stream" sparkle:edSignature="umWrFrsGB8ukNzYn1w/VNpDturDM4jf8eJRlTrNNGKan89RkfXpfpRoXLOrJVDM8zv12MevbfHgDBPgRzTE+CQ=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: /fgrYBsp4wWLQy8YSmTcN/gYSR/IBcEhu/Eovw+1/1zHk8zQkryQ7F0seruUPJKqT848ERNpOqsQ74ys0Ib8Dg==
-length: 2086
+edSignature: uqBfcQ11j56M9BXJbTGZ7OYkexPNqBNU3qxoXRc7RVHFvdkyFDrAHvwLMW26bffLAd4HMcfTP9zQae06OJbWDA==
+length: 2645
 -->
