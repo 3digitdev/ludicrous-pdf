@@ -528,8 +528,11 @@ void Desk::closed(Viewer *v) {
     }
     // Commit only once every save/discard prompt has succeeded.
     previousSession = std::move(exitSession);
-    store();
-    if (update.installing && !update.installer->launch())
+    bool saved = store();
+    if (update.installing && prefs.reopen && !saved)
+      MessageBoxW(main, L"Could not save the reading session. The update was cancelled.", product,
+                  MB_OK | MB_ICONERROR);
+    else if (update.installing && !update.installer->launch())
       MessageBoxW(main, L"Could not start Setup. The current version is still installed.", product,
                   MB_OK | MB_ICONERROR);
     DestroyWindow(main);
@@ -753,7 +756,7 @@ LRESULT CALLBACK Desk::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
       SendDlgItemMessageW(a.update.progress, 82, PBM_SETPOS, w, 0);
     return 0;
   case updateResult:
-    a.updateFinished(w != 0, l != 0);
+    a.updateFinished();
     return 0;
   case WM_CLOSE:
     if (h == a.other)

@@ -238,9 +238,9 @@ void Desk::read() {
       bookmarks[wide(path)].push_back({wide(title), page});
   }
 }
-void Desk::store() {
+bool Desk::store() {
   if (tests || home.empty())
-    return;
+    return false;
   auto tmp = home / (uuid() + L".tmp");
   std::ofstream f(tmp, std::ios::binary);
   f << prefs.appearance << ' ' << prefs.size << ' ' << int(prefs.fit) << ' ' << prefs.sidebar << ' '
@@ -272,8 +272,11 @@ void Desk::store() {
         << '\n';
   f.close();
   if (!f ||
-      !MoveFileExW(tmp.c_str(), (home / L"preferences.txt").c_str(), MOVEFILE_REPLACE_EXISTING))
+      !MoveFileExW(tmp.c_str(), (home / L"preferences.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) {
     DeleteFileW(tmp.c_str());
+    return false;
+  }
+  return true;
 }
 void Desk::colors() {
   DWORD light = 1, n = sizeof(light);

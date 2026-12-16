@@ -77,6 +77,11 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/save_test.py" "$<TARGET_FILE:brick_core>")
   set_tests_properties(windows_save PROPERTIES TIMEOUT 30)
 
+  add_executable(update_test update_test.cpp viewer.manifest app.rc)
+  target_link_libraries(update_test PRIVATE viewer)
+  add_test(NAME windows_update COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/update_test.py" "$<TARGET_FILE:update_test>")
+  set_tests_properties(windows_update PROPERTIES TIMEOUT 45)
   add_executable(desktop_test desktop_test.cpp viewer.manifest app.rc)
   target_link_libraries(desktop_test PRIVATE viewer psapi dxgi)
   add_test(NAME desktop_smoke COMMAND "${Python3_EXECUTABLE}" -X utf8

@@ -1,8 +1,9 @@
-"""Attach the three Windows files to the corresponding existing Mac release."""
+"""Attach the signed Windows update and downloads to the corresponding existing Mac release."""
 import argparse
 import json
 import subprocess
 from package import root, setup, portable, sums, sha, version
+from update_sign import descriptor, prepare
 
 repo = '3digitdev/ludicrous-pdf'
 tag = 'v' + version
@@ -25,10 +26,17 @@ def release():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upload', action='store_true', help='Upload missing assets after checks')
+    parser.add_argument('--sign', action='store_true',
+                        help='Sign Windows update metadata locally on the release Mac')
     args = parser.parse_args()
     local = {f: sha(dist/f) for f in (setup, portable, sums)}
     if (dist/sums).read_text('ascii') != ''.join(f'{local[f]}  {f}\n' for f in (setup, portable)):
         raise SystemExit('Windows checksums do not match local files')
+    prepare(dist, sign=args.sign)
+    local[descriptor] = sha(dist/descriptor)
+    if args.sign and not args.upload:
+        print('Nothing uploaded.')
+        return
     release_id, existing = release()
     missing = []
     for name, digest in local.items():
@@ -40,8 +48,10 @@ def main():
     if missing and not args.upload:
         return
     if missing:
-        subprocess.run(['gh', 'release', 'upload', tag, '--repo', repo, *missing],
-                       cwd=dist, check=True)
+        # Expose the signed update only after Setup and the other files exist.
+        for name in missing:
+            subprocess.run(['gh', 'release', 'upload', tag, '--repo', repo, name],
+                           cwd=dist, check=True)
     current, after = release()
     if release_id != current or any(after.get(k) != v for k, v in existing.items()):
         raise SystemExit('Release or pre-existing asset changed during upload')

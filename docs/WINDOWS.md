@@ -14,7 +14,7 @@ python windows/check.py
 
 The default is the Visual Studio x64 generator. In an x64 MSVC developer shell with the SDK and Ninja, set `$env:CMAKE_GENERATOR = "Ninja Multi-Config"` before running the same check. Use a fresh build directory when changing generators.
 
-The check creates an isolated venv, downloads and verifies PDFium with V8 (chromium/8206), builds Release and runs CTest. Keep pdfium.dll and brick_core.dll beside the executable. Run these commands from the repository root on a Windows desktop.
+The check creates an isolated venv, downloads and verifies PDFium with V8 (chromium/8206) and Monocypher 4.0.3, builds Release and runs CTest. Keep pdfium.dll and brick_core.dll beside the executable. Run these commands from the repository root on a Windows desktop.
 
 ```powershell
 .\tmp\windows\Release\LudicrousPDF.exe ".\samples\wayfarer-character-sheet.pdf"
@@ -28,22 +28,35 @@ To stage an application folder, run `cmake --install tmp/windows --config Releas
 
 On Windows 11 x64, use the Setup EXE from the [shared release](https://github.com/3digitdev/ludicrous-pdf/releases/latest). This preview is unsigned. Check the SHA-256 digest against the Windows checksum file. Installation is per user under `%LOCALAPPDATA%\Programs\Ludicrous PDF`. Setup adds a Start menu entry. The desktop shortcut is optional, as is PDF registration in Open with. Windows keeps the existing default reader.
 
-Close the viewer before upgrading. Run the newer installer to update in place. Use Windows Settings > Apps > Installed apps > Ludicrous PDF > Uninstall to remove it. Settings, bookmarks and saved pairs live outside the install folder and are retained. To use the portable edition, extract the whole Windows ZIP and open LudicrousPDF.exe. The portable app shares the same local settings.
+Builds that open a browser for updates require one manual upgrade. Close the viewer and run Setup once. In updater-enabled builds, choose **Settings > Check for Updates**. Automatic checks run at launch and hourly unless disabled in Settings. A newer stable release offers **Show release notes**, **Install Update** and **Remind Me Later**. Deferring suppresses automatic prompts for that version for 24 hours during the current session. A manual check can always show it again.
+
+The reader checks a signed Windows description, downloads Setup in the background and verifies its size and SHA-256 digest. Cancel the download or any save prompt to stop installation. On success the app exits normally, Setup updates the per-user installation and relaunches the reader. PDFs and reading positions return when session restoration is enabled. Close other instances before updating. When started from a portable ZIP, the updater explains that Setup installs a separate per-user copy and leaves the portable folder untouched.
+
+Use Windows Settings > Apps > Installed apps > Ludicrous PDF > Uninstall to remove it. Settings, bookmarks and saved pairs live outside the install folder and are retained.
 
 ## Build and publish Windows packages
 
-After the Release checks, use Python 3.13 and [Inno Setup 7](https://jrsoftware.org/isinfo.php) with ISCC.exe on PATH or in tmp/inno. Use the official GitHub CLI for publication.
+Align the version in windows/CMakeLists.txt, windows/app.rc and the Mac bundle. The Windows checker uses the CMake version. After the Release checks, use Python 3.13 and [Inno Setup 7](https://jrsoftware.org/isinfo.php) with ISCC.exe on PATH or in tmp/inno.
 
 ```powershell
 python windows/package.py
 python -X utf8 windows/setup_test.py
-python windows/publish.py
-python windows/publish.py --upload
+python -X utf8 windows/update_test.py tmp/windows/Release/update_test.exe --install
 ```
 
-The packaging script stages a clean CMake install, checks file types, version and runtime dependencies, compiles Setup, verifies the ZIP and writes the Windows checksums under dist/windows. The installer test uses a unique test identity, a temporary folder and isolated shortcut and registry paths. On a restricted runner, --files-only skips all registry operations and does not validate Windows Settings or file associations.
+The packaging script checks file types, version and runtime dependencies, compiles Setup, verifies the ZIP and writes checksums under dist/windows. The installer test uses a temporary destination, identity and shortcut and registry paths. On a restricted runner, --files-only skips registry operations. The update test uses a disposable signing key, an isolated reader profile and a files-only Setup. It checks deferral, the upgrade handoff, restart and page restoration. The normal CTest run checks verification and cancellation without network access. Run `tmp/windows/Release/update_test.exe --live` separately for a read-only GitHub and asset redirect check.
 
-For each new release, align the version in windows/CMakeLists.txt, windows/app.rc, the update check and the Mac bundle. Publish the Mac build with the existing Mac release process. Run the Windows publish commands above against the same tag. The first checks the release without changing it. The second uploads only missing Windows assets. It verifies all new SHA-256 digests and checks the original Mac assets remain intact. It never creates a tag, replaces an existing asset, edits release notes or modifies the signed Mac feed. Keep the tested packages for retries because rebuilding the installer can change its digest.
+On the release Mac, publish the Mac build with the existing process. Transfer the three tested Windows files (Setup, portable ZIP and Windows checksums) from the trusted Windows build to dist/windows in the matching checkout. Compare the digests with the trusted build log before signing. Use Python 3.11 or newer, Sparkle tools from the Mac build and GitHub CLI.
+
+```sh
+python3 windows/publish.py --sign
+python3 windows/publish.py
+python3 windows/publish.py --upload
+```
+
+The first command works locally. It uses the existing ludicrous-pdf-updates Keychain identity to sign the Windows version, filename, size, SHA-256 digest and RELEASE-NOTES.md. The reader embeds only the public Ed25519 key from macos/Info.plist. The signature authenticates updates inside the app. Setup still lacks a Windows Authenticode certificate.
+
+The second command verifies the signature and checks the shared GitHub release without changing it. The last uploads only missing files, with LudicrousPDF-X.Y.Z-Windows.update last. It verifies the new digests and existing Mac assets. It never replaces an asset, edits release notes or modifies the Mac feed. Keep the exact packages and descriptor for retries because rebuilding Setup can change its digest.
 
 ## Using the Windows preview
 
@@ -54,7 +67,7 @@ For each new release, align the version in windows/CMakeLists.txt, windows/app.r
 - Click fields to fill forms. Drag to select printed text, double-click a word or Shift-click to extend. Use Ctrl+Shift+H for a highlight and Ctrl+Shift+N for a note. Select an annotation to edit or delete it. Changes to new highlights support Undo and Redo. Ctrl+S saves a separate PDF copy. The viewer prompts before discarding unsaved changes.
 - Choose **Tandem > Open Tandem** and open a PDF in each pane. Use Ctrl+J to switch, the pane buttons to collapse or restore, or **Separate Windows**. Select a passage, click **Tandem Link**, then choose text or a page in the other pane. Confirm with **Link to This Page** or **Link to Selected Text**. Escape cancels. Click linked text for **Jump to link (p.2)** (with the destination page number) and **Delete link**. Ctrl+click follows a link. Ctrl+Alt+[ returns. Drag the floating page links button to move it. **Tandem > Links & Notes** opens a resizable list. Double-click a row or choose **Open Selected** to jump to its destination. In Find, choose **This PDF**, **Other PDF** or **Both**. Each match opens in its own pane. The expanded text selection menu includes **Find in Other PDF**. PDF annotation notes remain separate from Tandem links.
 - **Save Workspace As** writes a version 1 `.tandem` reference. **Export Tandem** creates a new `.tandempdf` directory with edited PDF copies. Choose a new name for each export. Drop the directory onto the viewer or open its `manifest.tandem`. Windows prompts for missing PDFs when opening Mac references. Local settings, recent paths, bookmarks and pairs live in `%LOCALAPPDATA%\Ludicrous PDF`.
-- **Settings > Settings** (Ctrl+,) follows the Mac defaults. Choose System, Light or Dark, an installed font or System, 11 to 20 pt (default 13), and Fit Width (default), Fit Page or Actual Size for new documents. Sidebar, external-link confirmation, and update checks at launch and hourly default to on. Restore Defaults resets those preferences. The preview checks GitHub releases for Windows assets. It does not install updates or use Sparkle.
+- **Settings > Settings** (Ctrl+,) follows the Mac defaults. Choose System, Light or Dark, an installed font or System, 11 to 20 pt (default 13), and Fit Width (default), Fit Page or Actual Size for new documents. Sidebar, external-link confirmation, and update checks at launch and hourly default to on. Restore Defaults resets those preferences.
 - **Help** includes shortcuts and About. The window and executable use the Ludicrous PDF icon from the Mac app.
 
 ## Verification
@@ -95,6 +108,6 @@ Use the Mac cache limits as starting bounds: 24 million retained pixels solo, 12
 ## Current limits and release work
 
 - The PDFium scheduler uses one dedicated thread for all documents. Rendering, callbacks, search and teardown stay off the window thread. Up to 12 tiles share an 8-million-pixel frame budget, or 4 million per paired pane. A displayed, pending and in-progress frame together fit within the Mac retained-pixel budgets. Direct2D copies are separate. Hidden panes discard their surfaces and suspend PDF work. Search limits results to 5,000 per document and the interface supports up to 32 tabs.
-- Selection covers the active page. Printing and some Acrobat-specific JavaScript APIs are outside the Mac baseline. Continuous scrollbar position is estimated from the current row for mixed-size pages. The Windows release checker has no signed installation channel.
+- Selection covers the active page. Printing and some Acrobat-specific JavaScript APIs are outside the Mac baseline. Continuous scrollbar position is estimated from the current row for mixed-size pages.
 - Verify Mac-to-Windows-to-Mac workspace exchange on real hardware, precision touchpad and pen behavior, accessibility, and mixed-DPI monitors. Windows tests exercise the version 1 format but do not execute Swift.
-- Before distribution, choose an installer and signing and update strategy, and verify open-with, upgrades and uninstall on a clean PC. Keep publish.sh, the Sparkle feed and Keychain credentials Mac-only.
+- Before distribution, verify Open with, upgrades and uninstall on a clean PC. Keep publish.sh, the Sparkle feed and Keychain credentials Mac-only.

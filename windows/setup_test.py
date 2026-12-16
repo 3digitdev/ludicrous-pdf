@@ -22,8 +22,9 @@ def value(key, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--files-only', action='store_true', help='Skip registry writes in restricted environments')
-    files_only = parser.parse_args().files_only
-    dist = root/'dist/windows'
+    parser.add_argument('--dist', type=Path, default=root/'dist/windows')
+    args = parser.parse_args()
+    files_only, dist = args.files_only, args.dist.resolve()
     for line in (dist/sums).read_text().splitlines():
         expected, path = line.split('  ')
         assert sha(dist/path) == expected

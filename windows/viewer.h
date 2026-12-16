@@ -207,12 +207,12 @@ struct Desk {
   void appearance();
   void settings();
   void checkUpdates(bool manual);
-  void updateFinished(bool downloading, bool success);
+  void updateFinished();
   void startUpdateWorker(bool downloading);
   void cancelExit();
   void updateTimer();
   void read();
-  void store();
+  bool store();
   void menu(HWND);
   void styleMenu(HWND, HMENU, bool bar = false);
   bool drawMenu(HWND, const DRAWITEMSTRUCT &);

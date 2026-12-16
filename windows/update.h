@@ -35,7 +35,8 @@ std::unique_ptr<Installer> download(const Fetch &, const Offer &, const std::fil
                                     const std::function<void(int)> &progress);
 struct State {
   std::thread worker;
-  std::atomic<bool> cancel{false};
+  std::atomic<bool> cancel{false}, completed{false};
+  bool downloading = false, success = false;
   HWND progress = nullptr;
   bool manual = false, prompting = false, installing = false;
   std::optional<Offer> offer;

@@ -541,19 +541,32 @@ struct DesktopTest {
       CHECK(v.checkingClose);
       step = 60;
       break;
+    case 62:
     case 60: {
       // The timer also runs inside the save confirmation dialog.
       auto prompt = GetActiveWindow();
       if (!prompt || GetWindow(prompt, GW_OWNER) != a.main || !GetDlgItem(prompt, IDYES) ||
           !GetDlgItem(prompt, IDNO) || !GetDlgItem(prompt, IDCANCEL))
         return;
-      step = 61;
+      step = step == 60 ? 61 : 63;
       SendDlgItemMessageW(prompt, IDCANCEL, BM_CLICK, 0, 0);
       break;
     }
     case 61: {
       CHECK(!a.exiting && !v.closing && !v.checkingClose && v.state.dirty && a.active == &v);
       std::puts("PASS cancelling Ctrl+W retains unsaved form changes");
+      a.update.installer = std::make_unique<updates::Installer>();
+      a.update.worker = std::thread([] {});
+      a.update.downloading = a.update.success = a.update.completed = true;
+      step = 62;
+      a.updateFinished();
+      CHECK(a.exiting && a.update.installing && v.checkingClose);
+      break;
+    }
+    case 63: {
+      CHECK(!a.exiting && !a.update.installing && !a.update.installer && v.state.dirty &&
+            !v.closing && !v.checkingClose && a.active == &v);
+      std::puts("PASS cancelling an update preserves unsaved edits and disarms Setup");
       key('T', true);
       CHECK(v.view.suspended && !v.image);
       a.activate(&v);

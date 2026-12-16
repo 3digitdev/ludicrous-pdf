@@ -123,13 +123,17 @@ void Desk::startUpdateWorker(bool downloading) {
     }
     if (SUCCEEDED(hr))
       CoUninitialize();
-    PostMessageW(h, updateResult, downloading, success);
+    update.downloading = downloading;
+    update.success = success;
+    update.completed = true;
+    PostMessageW(h, updateResult, 0, 0);
   });
 }
-void Desk::updateFinished(bool downloading, bool success) {
-  if (!update.worker.joinable())
+void Desk::updateFinished() {
+  if (!update.completed.exchange(false) || !update.worker.joinable())
     return;
   update.worker.join();
+  const bool downloading = update.downloading, success = update.success;
   if (update.progress)
     DestroyWindow(update.progress);
   if (update.cancel || exiting || (!downloading && !update.manual && !prefs.updates)) {

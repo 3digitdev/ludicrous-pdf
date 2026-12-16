@@ -31,6 +31,8 @@ jobs:
           python windows/package.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -X utf8 windows/setup_test.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -X utf8 windows/update_test.py tmp/windows/Release/update_test.exe --install
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/windows/release-')
         with:

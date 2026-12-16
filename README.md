@@ -82,4 +82,4 @@ Follow the [Windows build and packaging guide](docs/WINDOWS.md).
 
 Use the same version number for both apps and publish them together in one GitHub release. The Mac release includes both Apple Silicon and Intel builds. Follow the [Mac signing instructions](docs/DEVELOPMENT.md) and [Windows packaging checks](docs/WINDOWS.md#build-and-publish-windows-packages).
 
-Ludicrous PDF uses the [MIT license](LICENSE). The app includes separate licenses for PDFium, V8, and Sparkle.
+Ludicrous PDF uses the [MIT license](LICENSE). The app includes separate licenses for PDFium, V8, Monocypher and Sparkle.

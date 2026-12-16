@@ -1,5 +1,6 @@
 #include "update.h"
 #include "engine.h"
+#include <objbase.h>
 #include <winhttp.h>
 #include <wincrypt.h>
 #include <bcrypt.h>
@@ -8,6 +9,7 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <stdexcept>
 
 namespace updates {
@@ -89,6 +91,28 @@ wstring setupName(const wstring &v) {
 }
 wstring assetURL(const wstring &v, const wstring &name) {
   return assets + v + L"/" + name;
+}
+
+// Retain the running Setup until it has exited. On the next download, only
+// retire stale installers from our own GUID directories. Never recurse.
+constexpr wchar_t stagedSetup[] = L"LudicrousPDF-Setup.exe";
+void expire(const fs::path &cache) {
+  std::error_code ec;
+  auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24);
+  for (fs::directory_iterator it(cache, ec), end; !ec && it != end; it.increment(ec)) {
+    const auto &dir = it->path();
+    auto name = dir.filename().wstring();
+    GUID id{};
+    if (name.size() != 36 || FAILED(CLSIDFromString((L"{" + name + L"}").c_str(), &id)) ||
+        (GetFileAttributesW(dir.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))
+      continue;
+    auto path = dir / stagedSetup;
+    std::error_code error;
+    if (!(GetFileAttributesW(path.c_str()) &
+          (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+        fs::last_write_time(path, error) < cutoff && !error && DeleteFileW(path.c_str()))
+      RemoveDirectoryW(dir.c_str());
+  }
 }
 
 Offer verify(const std::string &envelope, const Key &key, const wstring &v) {
@@ -214,8 +238,10 @@ std::optional<Offer> discover(const Fetch &fetch, const Key &key, const wstring 
 Installer::~Installer() {
   if (lock != INVALID_HANDLE_VALUE)
     CloseHandle(lock);
-  if (!launched && !path.empty())
+  if (!launched && !path.empty()) {
     DeleteFileW(path.c_str());
+    RemoveDirectoryW(path.parent_path().c_str());
+  }
 }
 std::unique_ptr<Installer> download(const Fetch &fetch, const Offer &offer, const fs::path &home,
                                     const std::function<void(int)> &progress) {
@@ -224,12 +250,18 @@ std::unique_ptr<Installer> download(const Fetch &fetch, const Offer &offer, cons
   auto dir = home / L"Updates";
   fs::create_directories(dir);
   check(!(GetFileAttributesW(dir.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT));
+  expire(dir);
   auto result = std::make_unique<Installer>();
-  auto path = dir / (uuid() + L".exe");
+  auto stage = dir / uuid();
+  auto path = stage / stagedSetup;
+  check(fs::create_directory(stage));
   {
     File out{CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
                          nullptr)};
-    check(out.h != INVALID_HANDLE_VALUE);
+    if (out.h == INVALID_HANDLE_VALUE) {
+      RemoveDirectoryW(stage.c_str());
+      check(false);
+    }
     result->path = path;
     size_t received = 0;
     int last = -1;
