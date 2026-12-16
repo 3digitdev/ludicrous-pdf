@@ -905,8 +905,8 @@ bool Viewer::key(HWND source, UINT vk, bool ctrl, bool alt, bool shift) {
     desk->command(NewTab);
     return true;
   }
-  if (ctrl && vk == 'W') {
-    desk->command(CloseTab);
+  if (ctrl && !alt && !shift && vk == 'W') {
+    desk->command(ClosePDF);
     return true;
   }
   if (ctrl && vk == VK_TAB) {
@@ -1406,7 +1406,10 @@ LRESULT CALLBACK Viewer::windowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     PostMessageW(a.main, paneClosed, 0, LPARAM(&v));
     return 0;
   case WM_CLOSE:
-    a.close(&v);
+    if (a.docs.size() == 1)
+      a.closeAll();
+    else
+      a.close(&v);
     return 0;
   case WM_DESTROY:
     if (v.tips)

@@ -62,7 +62,7 @@ enum Control {
   Vertical,
   FindStatus,
   NewTab = 200,
-  CloseTab,
+  ClosePDF,
   Quit,
   ClearRecent,
   Undo,

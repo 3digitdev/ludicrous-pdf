@@ -694,8 +694,65 @@ struct DesktopTest {
       CHECK(a.other && a.pair[1]->frame() == a.other);
       a.tandem(Split);
       CHECK(!a.other && a.pair[1]->frame() == a.main);
-      a.tandem(Unpair);
-      CHECK(!a.pair[0]);
+      // The partner must win over an unrelated, more recently opened tab.
+      peer = a.pair[0];
+      a.add();
+      a.activate(a.pair[1]);
+      CHECK(a.active->key(a.active->window, 'W', true, false, false));
+      next();
+      break;
+    case 18:
+      if (a.docs.size() != 4 || !ready(peer))
+        return;
+      CHECK(a.active == peer && !a.pair[0] && !a.pair[1] && !peer->view.paired);
+      CHECK(peer->view.rotation == 1 && peer->visible);
+      a.close(a.docs.back()); // Remove the unrelated empty tab.
+      next();
+      break;
+    case 19:
+      if (a.docs.size() != 3)
+        return;
+      a.close(peer);
+      next();
+      break;
+    case 20:
+      if (a.docs.size() != 2)
+        return;
+      a.activate(&v);
+      a.tandem(Pair);
+      peer = a.partner(&v);
+      CHECK(peer);
+      peer->openFile(args[1]);
+      next();
+      break;
+    case 21:
+      if (!ready(peer) || !ready(&v))
+        return;
+      a.tandem(Separate);
+      a.activate(&v);
+      a.command(ClosePDF);
+      next();
+      break;
+    case 22:
+      if (a.docs.size() != 2 || !ready(peer))
+        return;
+      CHECK(!a.other && !a.pair[0] && a.active == peer && !peer->view.paired);
+      a.close(a.docs.front());
+      next();
+      break;
+    case 23:
+      if (a.docs.size() != 1 || !ready(peer))
+        return;
+      CHECK(peer->key(peer->window, 'W', true, false, false));
+      next();
+      break;
+    case 24:
+      if (!a.active || a.active->pages)
+        return;
+      CHECK(a.docs.size() == 1 && a.active->path.empty() && IsWindowVisible(a.main));
+      a.command(ClosePDF);
+      CHECK(!a.active->checkingClose);
+      std::puts("PASS closing either Tandem side, retaining the partner and closing the last PDF");
       next();
       KillTimer(nullptr, timer);
       done = true;
