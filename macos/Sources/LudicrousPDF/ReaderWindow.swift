@@ -475,21 +475,15 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     emptyState.frame = reader.bounds
     emptyState.autoresizingMask = [.width, .height]
     reader.addSubview(emptyState)
-    let background = NSButton(title: "", target: self, action: #selector(openDocument))
-    background.frame = emptyState.bounds
-    background.autoresizingMask = [.width, .height]
-    background.isBordered = false
-    background.focusRingType = .none
-    background.refusesFirstResponder = true
-    background.setAccessibilityElement(false)
-    emptyState.addSubview(background)
     let button = NSButton(title: "Open PDF…", target: self, action: #selector(openDocument))
-    button.bezelStyle = .rounded
+    button.bezelStyle = .regularSquare
     button.keyEquivalent = "\r"
     button.controlSize = .large
     button.translatesAutoresizingMaskIntoConstraints = false
     emptyState.addSubview(button)
     NSLayoutConstraint.activate([
+      button.widthAnchor.constraint(equalToConstant: 200),
+      button.heightAnchor.constraint(equalToConstant: 60),
       button.centerXAnchor.constraint(equalTo: emptyState.centerXAnchor),
       button.centerYAnchor.constraint(equalTo: emptyState.centerYAnchor),
     ])
@@ -974,6 +968,8 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       switch result {
       case .success(let document):
         info = document
+        tandemOffer.isHidden = true
+        openSuggestedTandem = nil
         pageLayout = PDFPageLayout(); pageLayout.count = document.pages
         pageLayout.mode = pageMode
         clearPageCache()
@@ -1848,29 +1844,29 @@ extension ReaderWindow {
     guard presentationVisible else { return }
     layoutPage(); render()
   }
-  func showSuggestedTandem(_ name: String, currentOnLeft: Bool, prompt: Bool, open: @escaping (Bool) -> Void) {
-    guard tandem == nil else { return }
+  func showSuggestedTandem(_ matches: [TandemStore.Match], prompt: Bool,
+    open: @escaping (TandemStore.Match, Bool) -> Void) {
+    guard tandem == nil, let first = matches.first else { return }
+    let name = first.partner.lastPathComponent
     guard let original = info?.url else { return }
     openSuggestedTandem = { [weak self] in
       guard let self, info?.url == original, tandem == nil, let window, window.attachedSheet == nil else { return }
-      let side = NSSegmentedControl(labels: ["Left", "Right"], trackingMode: .selectOne, target: nil, action: nil)
-      side.selectedSegment = currentOnLeft ? 0 : 1
-      side.setAccessibilityLabel("Position of \(original.lastPathComponent)")
-      side.frame.size = NSSize(width: 260, height: side.fittingSize.height)
-      side.segmentDistribution = .fillEqually
+      let picker = TandemPicker(matches: matches, original: original)
       let alert = NSAlert()
       alert.messageText = "Open in Tandem?"
-      alert.informativeText = "Choose a side for “\(original.lastPathComponent)”. “\(name)” will open on the other side."
-      alert.accessoryView = side
+      alert.informativeText = matches.count == 1
+        ? "Choose a side for “\(original.lastPathComponent)”. “\(name)” will open on the other side."
+        : "Choose a PDF to open with “\(original.lastPathComponent)”."
+      alert.accessoryView = picker
       alert.addButton(withTitle: "Open Tandem")
       alert.addButton(withTitle: "This PDF Only")
       alert.beginSheetModal(for: window) { [weak self] response in
         guard let self, info?.url == original, tandem == nil else { return }
         tandemOffer.isHidden = true
-        if response == .alertFirstButtonReturn { open(side.selectedSegment == 0) }
+        if response == .alertFirstButtonReturn { open(picker.choice, picker.side.selectedSegment == 0) }
       }
     }
-    tandemOffer.title = "Open with \(name)"
+    tandemOffer.title = matches.count == 1 ? "Open with \(name)" : "Choose Tandem PDF…"
     tandemOffer.target = self; tandemOffer.action = #selector(openSuggestion)
     tandemOffer.bezelStyle = .rounded
     tandemOffer.translatesAutoresizingMaskIntoConstraints = false
@@ -2082,5 +2078,54 @@ extension ReaderWindow {
       guard editor.string.count <= 16000 else { self?.showError("Notes can contain up to 16,000 characters."); return }
       save(editor.string)
     }
+  }
+}
+
+final class TandemPicker: NSStackView {
+  private let matches: [TandemStore.Match]
+  let companions = NSPopUpButton(frame: .zero, pullsDown: false)
+  let side = NSSegmentedControl(labels: ["Left", "Right"], trackingMode: .selectOne, target: nil, action: nil)
+  var choice: TandemStore.Match { matches[companions.indexOfSelectedItem] }
+
+  init(matches: [TandemStore.Match], original: URL) {
+    self.matches = matches
+    super.init(frame: .zero)
+    orientation = .vertical
+    alignment = .leading
+    spacing = 8
+    let width: CGFloat = matches.count > 1 ? 320 : 260
+    let names = Dictionary(grouping: matches, by: { $0.partner.lastPathComponent })
+    for match in matches {
+      let name = match.partner.lastPathComponent
+      let title = names[name]?.count == 1 ? name : "\(name) — \(match.partner.deletingLastPathComponent().path)"
+      let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+      item.toolTip = match.partner.path
+      companions.menu?.addItem(item)
+    }
+    companions.selectItem(at: 0)
+    companions.target = self
+    companions.action = #selector(changed)
+    if matches.count > 1 {
+      companions.setAccessibilityLabel("Companion PDF")
+      companions.lineBreakMode = .byTruncatingMiddle
+      companions.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      addArrangedSubview(companions)
+      companions.widthAnchor.constraint(equalToConstant: width).isActive = true
+      let label = NSTextField(labelWithString: "Position of \(original.lastPathComponent)")
+      label.lineBreakMode = .byTruncatingMiddle
+      label.toolTip = original.lastPathComponent
+      addArrangedSubview(label)
+      label.widthAnchor.constraint(equalToConstant: width).isActive = true
+    }
+    side.setAccessibilityLabel("Position of \(original.lastPathComponent)")
+    side.segmentDistribution = .fillEqually
+    addArrangedSubview(side)
+    side.widthAnchor.constraint(equalToConstant: width).isActive = true
+    changed()
+    frame.size = fittingSize
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  @objc private func changed() {
+    side.selectedSegment = choice.currentOnLeft ? 0 : 1
   }
 }

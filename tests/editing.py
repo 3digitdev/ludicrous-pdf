@@ -33,6 +33,11 @@ regions=bind('brick_annotation_regions',Buffer,C.c_void_p); note=bind('brick_ann
 update=bind('brick_update_annotation',C.c_int,C.c_void_p,C.c_int,C.POINTER(C.c_uint16),C.c_int)
 save=bind('brick_save_file',C.c_int,C.c_void_p,C.c_char_p)
 render=bind('brick_render',Buffer,C.c_void_p,C.c_int,C.c_int)
+send=bind('brick_input',C.c_int,C.c_void_p,C.c_int,C.c_double,C.c_double,C.c_int,C.c_int)
+def key(code, flags=0, char=None):
+ send(d,3,0,0,code,flags)
+ if char is not None: send(d,5,0,0,char,flags)
+ send(d,4,0,0,code,flags)
 def data(b):
  try:return C.string_at(b.data,b.length) if b.data else b''
  finally:free(b)
@@ -53,13 +58,12 @@ try:
  def area(a,b):
   return sum(max(abs(x-y) for x,y in zip(p,q))>64 for p,q in zip(a,b))
  assert area(normal,highlighted)>110, 'Field selection has no visible background'
- key=bind('brick_input',C.c_int,C.c_void_p,C.c_int,C.c_double,C.c_double,C.c_int,C.c_int)
- key(d,3,0,0,39,0) # right arrow collapses the selection
+ send(d,3,0,0,39,0) # right arrow collapses the selection
  assert not data(selected(d)) and area(normal,field_pixels())<65
- key(d,1,55,548,0,0)
- key(d,0,69,548,0,64)
+ send(d,1,55,548,0,0)
+ send(d,0,69,548,0,64)
  assert data(selected(d))==b'Ad' and area(normal,field_pixels())>90
- key(d,2,69,548,0,0)
+ send(d,2,69,548,0,0)
  assert data(selected(d))==b'Ad' and area(normal,field_pixels())>90
  assert all_text(d)
  print('PASS visible field selection on drag, select all and arrow key clearing')
@@ -68,7 +72,29 @@ try:
  replace(d,text('')); all_text(d); assert data(selected(d))==b''
  assert state(d).flags & 8 and undo(d); all_text(d); assert data(selected(d))==b'Ada'
  assert state(d).flags & 16 and redo(d); all_text(d); assert data(selected(d))==b''
- replace(d,text('Mira')); all_text(d); assert data(selected(d))==b'Mira'
+ replace(d,text('Mira'))
+ plain=data(render(d,612,792))
+ key(0x41,2,1)  # Ctrl+A followed by translated WM_CHAR
+ assert data(selected(d))==b'Mira'
+ highlighted=data(render(d,612,792))
+ # The selection must change more than the narrow caret in the field.
+ assert sum(plain[i:i+3]!=highlighted[i:i+3] for y in range(231,257)
+            for i in range((y*612+52)*4,(y*612+292)*4,4)) > 50
+ print('PASS selected form text is visibly highlighted')
+ replace(d,text('MiraXYZ'))
+ key(8,char=8)  # WM_KEYDOWN + WM_CHAR must remove only Z
+ key(37,1); key(37,1)
+ assert data(selected(d))==b'XY'
+ key(8)  # key-only Backspace removes the selected range
+ key(36); key(39,1)
+ assert data(selected(d))==b'M'
+ key(46)  # forward Delete
+ key(0x41,2)
+ assert data(selected(d))==b'ira'
+ replace(d,text('Mira'))
+ send(d,1,54,548,0,64); send(d,0,150,548,0,64); send(d,2,150,548,0,0)
+ assert data(selected(d))==b'Mira'
+ print('PASS Ctrl+A, drag, Shift+Arrow, Backspace and Delete in a form')
  focus(d,b'ReadOnly'); assert not state(d).flags & 2
  assert data(value(d,b'Name'))==b'Mira'
  replace(d,text('Broken')); assert data(value(d,b'ReadOnly'))==b'Fixed'

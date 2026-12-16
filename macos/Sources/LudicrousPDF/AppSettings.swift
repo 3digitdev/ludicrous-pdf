@@ -6,12 +6,38 @@ final class AppSettings {
   private let defaults: UserDefaults
   private let prefix = "LudicrousPDF.Settings."
   enum Appearance: String, CaseIterable { case system, light, dark }
+  enum AppIcon: String, CaseIterable {
+    case printShop, rainbow
+    var title: String { self == .rainbow ? "Rainbow" : "Print Shop" }
+    var image: NSImage? {
+      guard let url = Bundle.main.url(forResource: self == .rainbow ? "Rainbow" : "AppIcon", withExtension: "png") else { return nil }
+      return NSImage(byReferencing: url)
+    }
+
+    // Custom Dock images bypass the sizing macOS applies to bundled icons.
+    // Center the visible artwork in the same 824 pt square on a 1024 pt canvas.
+    var dockImage: NSImage? {
+      guard let artwork = image else { return nil }
+      let visibleWidth: CGFloat = self == .rainbow ? 1020 : 1010
+      let scale = 824 / visibleWidth
+      return NSImage(size: NSSize(width: 1024, height: 1024), flipped: false) { rect in
+        let target = rect.insetBy(dx: rect.width * (1 - scale) / 2, dy: rect.height * (1 - scale) / 2)
+        artwork.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1,
+                     respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        return true
+      }
+    }
+  }
   enum PageFit: String, CaseIterable { case width, page, actual }
 
   init(defaults: UserDefaults = .standard) { self.defaults = defaults }
   var appearance: Appearance {
     get { Appearance(rawValue: defaults.string(forKey: prefix + "appearance") ?? "") ?? .system }
     set { save(newValue.rawValue, "appearance") }
+  }
+  var appIcon: AppIcon {
+    get { AppIcon(rawValue: defaults.string(forKey: prefix + "appIcon") ?? "") ?? .printShop }
+    set { save(newValue.rawValue, "appIcon") }
   }
   var fontFamily: String {
     get { defaults.string(forKey: prefix + "fontFamily") ?? "System" }

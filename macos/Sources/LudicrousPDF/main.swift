@@ -87,12 +87,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     if CommandLine.arguments.contains("--snapshot") {
       var preview: [String: Any] = [:]
       if let value = argument("--preview-appearance") { preview["LudicrousPDF.Settings.appearance"] = value }
+      if let value = argument("--preview-icon") { preview["LudicrousPDF.Settings.appIcon"] = value }
       if let value = argument("--preview-font") { preview["LudicrousPDF.Settings.fontFamily"] = value }
       if let value = argument("--preview-size").flatMap(Double.init) { preview["LudicrousPDF.Settings.fontSize"] = value }
       UserDefaults.standard.setVolatileDomain(preview, forName: UserDefaults.argumentDomain)
     }
     AppSettings.migrateLegacyPreferences()
-    AppSettings.shared.applyAppearance()
+    settingsChanged()
     NotificationCenter.default.addObserver(
       self, selector: #selector(settingsChanged), name: AppSettings.changed, object: nil)
     let reader = makeReader()
@@ -482,12 +483,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
       .applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
       .version: "",
     ]
-    if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"), let icon = NSImage(contentsOf: url) {
-      options[.applicationIcon] = icon
-    }
+    options[.applicationIcon] = AppSettings.shared.appIcon.image
     NSApp.orderFrontStandardAboutPanel(options: options)
   }
-  @objc private func settingsChanged() { AppSettings.shared.applyAppearance() }
+  private var appliedIcon: AppSettings.AppIcon?
+  @objc private func settingsChanged() {
+    AppSettings.shared.applyAppearance()
+    let icon = AppSettings.shared.appIcon
+    guard icon != appliedIcon else { return }
+    let preview = Bundle.main.infoDictionary?["LudicrousBuildConfiguration"] as? String == "debug"
+    if preview || icon == .rainbow {
+      NSApp.applicationIconImage = icon.dockImage
+    } else if appliedIcon != nil {
+      NSApp.applicationIconImage = nil // Restore the system-sized release icon.
+    }
+    appliedIcon = icon
+  }
   @objc func newWindowForTab(_ sender: Any?) {
     let host = activeReader?.presentationWindow
     let reader = makeReader()
@@ -694,6 +705,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
   private func capture(_ reader: ReaderWindow) {
     guard let output = argument("--snapshot") else { return }
+    if CommandLine.arguments.contains("--dock-icon-smoke") {
+      let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+        bytesPerRow: 0, bitsPerPixel: 0)!
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+      NSApp.applicationIconImage.draw(in: NSRect(x: 0, y: 0, width: 256, height: 256))
+      NSGraphicsContext.restoreGraphicsState()
+      let width = (0..<256).filter { (bitmap.colorAt(x: $0, y: 128)?.alphaComponent ?? 0) >= 0.5 }.count
+      print("Dock artwork width", width, "of 256")
+      precondition((204...208).contains(width))
+      try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: output))
+      NSApp.terminate(nil)
+      return
+    }
+    if CommandLine.arguments.contains("--tandem-picker-smoke"), let url = reader.info?.url {
+      let matches = [
+        TandemStore.Match(id: UUID(), partner: URL(fileURLWithPath: "/West/Map.pdf"), currentOnLeft: false),
+        TandemStore.Match(id: UUID(), partner: URL(fileURLWithPath: "/East/Map.pdf"), currentOnLeft: true)]
+      let single = TandemPicker(matches: [matches[0]], original: url)
+      precondition(single.companions.superview == nil && single.side.selectedSegment == 1)
+      let picker = TandemPicker(matches: matches, original: url)
+      let alert = NSAlert()
+      alert.messageText = "Open in Tandem?"
+      alert.accessoryView = picker
+      alert.layout()
+      picker.layoutSubtreeIfNeeded()
+      let popup = picker.companions
+      precondition(popup.numberOfItems == 2 && popup.itemTitles[1].contains("East"))
+      precondition(popup.frame.width == 320 && picker.bounds.height >= popup.frame.height + picker.side.frame.height)
+      precondition(picker.choice.id == matches[0].id && picker.side.selectedSegment == 1)
+      popup.menu?.update()
+      precondition(popup.item(at: 1)?.isEnabled == true)
+      popup.menu?.performActionForItem(at: 1)
+      precondition(picker.choice.id == matches[1].id && picker.side.selectedSegment == 0)
+      print("PASS single and multiple Tandem choices, duplicate filenames and remembered sides")
+      NSApp.terminate(nil)
+      return
+    }
     if CommandLine.arguments.contains("--new-tab-smoke"), let host = reader.window {
       if let session = reader.tandem {
         host.tabbingMode = .disallowed
@@ -710,6 +760,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let tab = readers.last!.window!
         precondition(host.tabGroup != nil && tab.tabGroup === host.tabGroup)
         precondition(host.tabGroup?.selectedWindow === tab && NSApp.keyWindow === tab)
+        guard let button = tab.defaultButtonCell?.controlView as? NSButton, let pane = button.superview else {
+          preconditionFailure("Missing Open PDF button")
+        }
+        pane.layoutSubtreeIfNeeded()
+        precondition(button.title == "Open PDF…" && button.frame.size == NSSize(width: 200, height: 60))
+        precondition(pane.subviews.compactMap { $0 as? NSButton }.count == 1)
+        precondition(pane.hitTest(pane.convert(NSPoint(x: 8, y: 8), to: pane.superview)) === pane)
       }
       precondition(reader.info?.url == original)
       print("PASS Cmd+T opens and selects new empty tabs in the current window")
@@ -873,22 +930,21 @@ if CommandLine.arguments.contains("--self-test") {
 extension AppDelegate {
   private func suggestTandem(for reader: ReaderWindow, url: URL, prompt: Bool = true) {
     TandemStore.io.async { [weak self, weak reader] in
-      guard var workspace = TandemStore.shared.matches(url).first else { return }
-      let resolved = workspace.documents.map { $0.resolve() }
-      for i in workspace.documents.indices { if let path = resolved[i]?.path { workspace.documents[i].path = path } }
-      guard let current = workspace.index(of: url) else { return }
-      let partner = workspace.documents[1 - current]
+      let matches = TandemStore.shared.matches(url)
       DispatchQueue.main.async {
-        guard let self, let reader, reader.info?.url == url, reader.tandem == nil else { return }
-        reader.showSuggestedTandem(partner.name, currentOnLeft: workspace.leftIndex == current,
-          prompt: prompt) { [weak self, weak reader] onLeft in
-          guard let self, let reader else { return }
-          var chosen = workspace
-          chosen.leftDocumentID = chosen.documents[onLeft ? current : 1 - current].id
-          if let existing = tandemSessions[chosen.id] {
-            existing.placeOnLeft(chosen.documents[chosen.leftIndex].id)
+        guard let reader, !reader.isClosing, reader.info?.url == url, reader.tandem == nil else { return }
+        reader.showSuggestedTandem(matches, prompt: prompt) { [weak self, weak reader] match, onLeft in
+          TandemStore.io.async {
+            let result = Result { try TandemStore.shared.workspace(for: match, opening: url, onLeft: onLeft) }
+            DispatchQueue.main.async {
+              guard let self, let reader, !reader.isClosing, reader.info?.url == url, reader.tandem == nil else { return }
+              do {
+                let chosen = try result.get()
+                self.tandemSessions[chosen.id]?.placeOnLeft(chosen.documents[chosen.leftIndex].id)
+                self.openWorkspace(chosen, using: reader)
+              } catch { reader.showError(error.localizedDescription) }
+            }
           }
-          openWorkspace(chosen, using: reader)
         }
       }
     }

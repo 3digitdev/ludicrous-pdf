@@ -59,7 +59,7 @@ dependencies = [root/'vendor/pdfium/lib/libpdfium.dylib', root/'vendor/pdfium/li
                 *[root/'vendor/pdfium'/name for name in ['LICENSE','VERSION','args.gn','ARCHIVE_SHA256']],
                 framework, sparkle/'LICENSE']
 resources = [root/'macos/Info.plist', preview/'AppIcon.icns',
-             preview/'AppIcon.png', root/'LICENSE', Path(__file__)]
+             root/'assets/AppIcon.png', root/'assets/Rainbow.png', root/'LICENSE', Path(__file__)]
 current = {'binary': fingerprint([binary]), 'dependencies': fingerprint(dependencies),
            'resources': fingerprint(resources)}
 try:
@@ -91,7 +91,8 @@ try:
             shutil.copytree(source,destination,symlinks=True)
         copy_file(sparkle/'LICENSE',assets/'Sparkle-LICENSE.txt')
     if previous.get('resources') != current['resources']:
-        for name in ['AppIcon.icns','AppIcon.png']: copy_file(preview/name,assets/name)
+        copy_file(preview/'AppIcon.icns',assets/'AppIcon.icns')
+        for name in ['AppIcon.png','Rainbow.png']: copy_file(root/'assets'/name,assets/name)
         copy_file(root/'LICENSE',assets/'LudicrousPDF-LICENSE.txt')
         (contents/'Info.plist').write_bytes(plistlib.dumps(info))
     if previous.get('binary') != current['binary']: copy_file(binary,contents/'MacOS/LudicrousPDF')

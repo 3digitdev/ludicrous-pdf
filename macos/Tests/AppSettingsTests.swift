@@ -11,6 +11,8 @@ struct AppSettingsTests {
     precondition(settings.defaultFit == .width && settings.showSidebar && settings.confirmLinks && settings.checkUpdates)
     precondition(settings.reopenPDFs && settings.sessionData == nil)
     settings.sessionData = Data([1, 2, 3])
+    precondition(settings.appIcon == .printShop)
+    settings.appIcon = .rainbow
     settings.appearance = .dark
     settings.fontFamily = "Helvetica"
     settings.fontSize = 17
@@ -19,6 +21,10 @@ struct AppSettingsTests {
     settings.confirmLinks = false
     settings.checkUpdates = false
     let restored = AppSettings(defaults: UserDefaults(suiteName: suite)!)
+    precondition(restored.appIcon == .rainbow)
+    defaults.set("unknown", forKey: "LudicrousPDF.Settings.appIcon")
+    precondition(restored.appIcon == .printShop)
+    restored.appIcon = .rainbow
     precondition(restored.appearance == .dark && restored.fontFamily == "Helvetica" && restored.fontSize == 17)
     precondition(restored.defaultFit == .page && !restored.showSidebar && !restored.confirmLinks && !restored.checkUpdates)
     precondition(restored.font().pointSize == 17)
@@ -42,6 +48,8 @@ struct AppSettingsTests {
     defaults.set(["/tmp/character.pdf"], forKey: "Brick.RecentDocuments")
     defaults.set(Data([1, 2, 3]), forKey: "Brick.Bookmarks./tmp/character.pdf")
     settings.reset()
+    precondition(settings.appIcon == .printShop)
+    print("PASS Print Shop default, Rainbow persistence and icon reset")
     precondition(settings.reopenPDFs && settings.sessionData == nil)
     precondition(settings.appearance == .system && settings.fontFamily == "System" && settings.fontSize == 13)
     precondition(settings.showSidebar && settings.confirmLinks && settings.defaultFit == .width && settings.checkUpdates)

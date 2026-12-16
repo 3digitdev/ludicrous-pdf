@@ -3,6 +3,7 @@ import AppKit
 final class SettingsWindow: NSWindowController {
   private let settings = AppSettings.shared
   private let appearance = NSPopUpButton()
+  private let appIcon = NSPopUpButton()
   private let family = NSPopUpButton()
   private let size = NSPopUpButton()
   private let fit = NSPopUpButton()
@@ -13,7 +14,7 @@ final class SettingsWindow: NSWindowController {
   private let preview = NSTextField(labelWithString: "The quick brown fox jumps over the lazy dog.")
 
   init() {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 515),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
       styleMask: [.titled, .closable], backing: .buffered, defer: false)
     window.title = "Settings"
     window.tabbingMode = .disallowed
@@ -21,10 +22,17 @@ final class SettingsWindow: NSWindowController {
     window.center()
     super.init(window: window)
     appearance.addItems(withTitles: ["System", "Light", "Dark"])
+    for icon in AppSettings.AppIcon.allCases {
+      appIcon.addItem(withTitle: icon.title)
+      let thumbnail = icon.image
+      thumbnail?.size = NSSize(width: 18, height: 18)
+      appIcon.lastItem?.image = thumbnail
+    }
+    appIcon.setAccessibilityLabel("App icon")
     family.addItems(withTitles: ["System"] + NSFontManager.shared.availableFontFamilies.sorted())
     for points in 11...20 { size.addItem(withTitle: "\(points) pt"); size.lastItem?.tag = points }
     fit.addItems(withTitles: ["Fit Width", "Fit Page", "Actual Size"])
-    for control in [appearance, family, size, fit] {
+    for control in [appearance, appIcon, family, size, fit] {
       control.target = self
       control.action = #selector(update(_:))
     }
@@ -38,6 +46,7 @@ final class SettingsWindow: NSWindowController {
     reset.bezelStyle = .rounded
     let grid = NSGridView(views: [
       [NSTextField(labelWithString: "Appearance"), appearance],
+      [NSTextField(labelWithString: "App icon"), appIcon],
       [NSTextField(labelWithString: "Font family"), family],
       [NSTextField(labelWithString: "Font size"), size],
       [NSTextField(labelWithString: "Preview"), preview],
@@ -69,6 +78,7 @@ final class SettingsWindow: NSWindowController {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   private func syncControls() {
     appearance.selectItem(at: AppSettings.Appearance.allCases.firstIndex(of: settings.appearance) ?? 0)
+    appIcon.selectItem(withTitle: settings.appIcon.title)
     family.selectItem(withTitle: settings.fontFamily)
     if family.indexOfSelectedItem < 0 { family.selectItem(at: 0) }
     size.selectItem(withTag: Int(settings.fontSize))
@@ -81,6 +91,7 @@ final class SettingsWindow: NSWindowController {
   }
   @objc private func update(_ sender: NSControl) {
     if sender === appearance { settings.appearance = AppSettings.Appearance.allCases[appearance.indexOfSelectedItem] }
+    if sender === appIcon { settings.appIcon = AppSettings.AppIcon.allCases[appIcon.indexOfSelectedItem] }
     if sender === family { settings.fontFamily = family.titleOfSelectedItem ?? "System" }
     if sender === size { settings.fontSize = CGFloat(size.selectedTag()) }
     if sender === fit { settings.defaultFit = AppSettings.PageFit.allCases[fit.indexOfSelectedItem] }

@@ -241,7 +241,36 @@ struct DesktopTest {
   bool tabs = false;
   HWND originalFrame = nullptr;
   int cycles = 0;
+  void checkTandemPicker(Desk &a) {
+    a.savedPairs = {L"recent", L"unrelated", L"older"};
+    a.pairCatalog = {{L"recent", {args[1], L"C:\\West\\map.pdf"}},
+                     {L"unrelated", {L"other.pdf", L"guide.pdf"}},
+                     {L"older", {L"C:\\East\\map.pdf", args[1]}}};
+    CHECK(a.chooseSavedPair(L"unknown.pdf").empty());
+    step = 90;
+    CHECK(a.chooseSavedPair(args[1]) == L"older");
+    step = 91;
+    CHECK(a.chooseSavedPair(args[1]).empty());
+    step = 0;
+    a.savedPairs.clear();
+    a.pairCatalog.clear();
+    std::puts("PASS selecting a saved companion, duplicate names and This PDF Only");
+  }
   void tabsStep() {
+    if (step == 90 || step == 91) {
+      auto dialog = GetActiveWindow();
+      auto combo = GetDlgItem(dialog, 81);
+      if (!combo)
+        return;
+      CHECK(SendMessageW(combo, CB_GETCOUNT, 0, 0) == 2);
+      CHECK(SendMessageW(combo, CB_GETCURSEL, 0, 0) == 0);
+      wchar_t label[128]{};
+      SendMessageW(combo, CB_GETLBTEXT, 1, LPARAM(label));
+      CHECK(wcsstr(label, L"East"));
+      SendMessageW(combo, CB_SETCURSEL, 1, 0);
+      SendMessageW(dialog, WM_COMMAND, step == 90 ? IDOK : IDCANCEL, 0);
+      return;
+    }
     auto &a = *v.desk;
     if (!originalFrame)
       originalFrame = a.main;
@@ -264,6 +293,15 @@ struct DesktopTest {
     switch (step) {
     case 0:
       CHECK(a.docs.size() == 1 && !active->pages);
+      if (!cycles) {
+        RECT button{};
+        GetClientRect(active->control(OpenCenter), &button);
+        CHECK(button.right == active->dip(200) && button.bottom == active->dip(60));
+        SendMessageW(active->pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(8, 8));
+        SendMessageW(active->pane, WM_LBUTTONUP, 0, MAKELPARAM(8, 8));
+        CHECK(!active->loading && !active->pages);
+        checkTandemPicker(a);
+      }
       shortcut('T');
       break;
     case 1: {
@@ -485,9 +523,11 @@ struct DesktopTest {
       // Use an isolated store, never the signed-in user's preferences.
       Desk prefs;
       prefs.home = folder;
+      CHECK(!prefs.prefs.rainbowIcon && prefs.prefs.iconResource() == 1);
       CHECK(prefs.prefs.size == 13 && prefs.prefs.fit == FitMode::Width && prefs.prefs.sidebar &&
             prefs.prefs.links && prefs.prefs.updates && prefs.prefs.reopen);
       prefs.prefs = {2, 20, L"Segoe UI", FitMode::Manual, false, false, false, false};
+      prefs.prefs.rainbowIcon = true;
       prefs.bookmarks[v.path].push_back({L"Saved \u96ea", 1});
       prefs.savedPairs = {L"Pair"};
       prefs.pairCatalog[L"Pair"] = {L"Left", L"Right"};
@@ -502,6 +542,16 @@ struct DesktopTest {
       CHECK(restored.bookmarks[v.path].at(0).title == L"Saved \u96ea" &&
             restored.pairCatalog[L"Pair"].second == L"Right");
       CHECK(GetClassLongPtrW(a.main, GCLP_HICON));
+      CHECK(opt.rainbowIcon && opt.iconResource() == 2);
+      auto plaid = SendMessageW(a.main, WM_GETICON, ICON_BIG, 0);
+      CHECK(plaid);
+      a.prefs.rainbowIcon = true;
+      a.applyIcon(a.main);
+      auto rainbow = SendMessageW(a.main, WM_GETICON, ICON_BIG, 0);
+      CHECK(rainbow && rainbow != plaid);
+      a.prefs.rainbowIcon = false;
+      a.applyIcon(a.main);
+      CHECK(SendMessageW(a.main, WM_GETICON, ICON_BIG, 0) == plaid);
       v.command(ToggleSide);
       auto first = TreeView_GetRoot(v.tree);
       CHECK(first);

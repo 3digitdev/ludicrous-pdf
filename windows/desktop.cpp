@@ -16,10 +16,10 @@ HMENU sub(HMENU parent, const wchar_t *name) {
 void sep(HMENU m) {
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
 }
-INT_PTR CALLBACK about(HWND h, UINT msg, WPARAM w, LPARAM) {
+INT_PTR CALLBACK about(HWND h, UINT msg, WPARAM w, LPARAM iconResource) {
   if (msg == WM_INITDIALOG) {
     int size = MulDiv(76, GetDpiForWindow(h), 96);
-    auto icon = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, size, size,
+    auto icon = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(iconResource), IMAGE_ICON, size, size,
                            LR_SHARED);
     SendDlgItemMessageW(h, 60, STM_SETICON, WPARAM(icon), 0);
     LOGFONTW lf{};
@@ -33,6 +33,33 @@ INT_PTR CALLBACK about(HWND h, UINT msg, WPARAM w, LPARAM) {
     DeleteObject(HFONT(SendDlgItemMessageW(h, 61, WM_GETFONT, 0, 0)));
   if (msg == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
     EndDialog(h, 0);
+    return TRUE;
+  }
+  return FALSE;
+}
+struct PairPrompt {
+  wstring title;
+  std::vector<wstring> labels;
+};
+INT_PTR CALLBACK pairPrompt(HWND dialog, UINT msg, WPARAM w, LPARAM l) {
+  if (msg == WM_INITDIALOG) {
+    auto &prompt = *reinterpret_cast<const PairPrompt *>(l);
+    SetDlgItemTextW(dialog, 80, prompt.title.c_str());
+    auto combo = GetDlgItem(dialog, 81);
+    for (auto &label : prompt.labels)
+      SendMessageW(combo, CB_ADDSTRING, 0, LPARAM(label.c_str()));
+    SendMessageW(combo, CB_SETCURSEL, 0, 0);
+    SendMessageW(combo, CB_SETDROPPEDWIDTH, MulDiv(540, GetDpiForWindow(dialog), 96), 0);
+    return TRUE;
+  }
+  if (msg == WM_COMMAND && LOWORD(w) == IDOK) {
+    auto index = SendDlgItemMessageW(dialog, 81, CB_GETCURSEL, 0, 0);
+    if (index != CB_ERR)
+      EndDialog(dialog, index + 1);
+    return TRUE;
+  }
+  if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(w) == IDCANCEL)) {
+    EndDialog(dialog, 0);
     return TRUE;
   }
   return FALSE;
@@ -429,6 +456,40 @@ void Desk::arrange() {
     v->activate(!IsIconic(v->frame()));
   }
 }
+wstring Desk::chooseSavedPair(const fs::path &file) {
+  std::vector<wstring> workspaces, partners;
+  std::map<wstring, int> counts;
+  for (auto &name : savedPairs) {
+    auto entry = pairCatalog.find(name);
+    if (entry == pairCatalog.end())
+      continue;
+    auto &[left, right] = entry->second;
+    bool isLeft = !_wcsicmp(left.c_str(), file.c_str());
+    if (!isLeft && _wcsicmp(right.c_str(), file.c_str()))
+      continue;
+    auto &partnerPath = isLeft ? right : left;
+    if (partnerPath.empty())
+      continue;
+    workspaces.push_back(name);
+    partners.push_back(partnerPath);
+    ++counts[localName(partnerPath)];
+  }
+  if (partners.empty())
+    return {};
+  if (partners.size() == 1) {
+    auto title = L"Reopen this PDF in Tandem with " + localName(partners.front()) + L"?";
+    return MessageBoxW(main, title.c_str(), product, MB_YESNO) == IDYES ? workspaces.front() : wstring{};
+  }
+  PairPrompt prompt{L"Open " + file.filename().wstring() + L" with", {}};
+  for (auto &path : partners) {
+    auto label = localName(path);
+    if (counts[label] > 1)
+      label += L" \u2014 " + fs::path(path).parent_path().wstring();
+    prompt.labels.push_back(label);
+  }
+  auto choice = DialogBoxParamW(instance, MAKEINTRESOURCEW(14), main, pairPrompt, LPARAM(&prompt));
+  return choice > 0 && size_t(choice) <= workspaces.size() ? workspaces[choice - 1] : wstring{};
+}
 void Desk::open(wstring path, bool forceNew) {
   if (path.empty() || exiting)
     return;
@@ -442,17 +503,10 @@ void Desk::open(wstring path, bool forceNew) {
     return;
   }
   if (!forceNew && !partner(active) && !tests) {
-    for (auto &name : savedPairs) {
-      auto &p = pairCatalog[name];
-      if (_wcsicmp(p.first.c_str(), file.c_str()) && _wcsicmp(p.second.c_str(), file.c_str()))
-        continue;
-      auto title = L"Reopen this PDF in Tandem with " +
-                   localName(!_wcsicmp(p.first.c_str(), file.c_str()) ? p.second : p.first) + L"?";
-      if (MessageBoxW(main, title.c_str(), product, MB_YESNO) == IDYES) {
-        importWorkspace(name);
-        return;
-      }
-      break;
+    auto selected = chooseSavedPair(file);
+    if (!selected.empty()) {
+      importWorkspace(selected);
+      return;
     }
   }
   auto v = active;
@@ -645,7 +699,7 @@ void Desk::command(int id) {
     checkUpdates(true);
     break;
   case About:
-    DialogBoxW(instance, MAKEINTRESOURCEW(12), h, about);
+    DialogBoxParamW(instance, MAKEINTRESOURCEW(12), h, about, prefs.iconResource());
     break;
   case HelpKeys:
     MessageBoxW(h,
@@ -670,6 +724,9 @@ LRESULT CALLBACK Desk::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
   auto &a = *app;
   switch (m) {
+  case WM_CREATE:
+    a.applyIcon(h);
+    return 0;
   case WM_COMMAND:
     a.command(LOWORD(w));
     return 0;

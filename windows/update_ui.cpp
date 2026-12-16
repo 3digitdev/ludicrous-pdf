@@ -86,7 +86,7 @@ void Desk::checkUpdates(bool manual) {
 void Desk::startUpdateWorker(bool downloading) {
   update.cancel = false;
   if (downloading || update.manual) {
-    auto h = CreateDialogParamW(instance, MAKEINTRESOURCEW(14), main, progressProc, LPARAM(this));
+    auto h = CreateDialogParamW(instance, MAKEINTRESOURCEW(15), main, progressProc, LPARAM(this));
     if (!h) {
       MessageBoxW(main, L"Could not open the update window.", product, MB_OK | MB_ICONERROR);
       return;

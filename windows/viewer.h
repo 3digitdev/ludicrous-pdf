@@ -134,6 +134,8 @@ struct Prefs {
   wstring family = L"System";
   FitMode fit = FitMode::Width;
   bool sidebar = true, links = true, updates = true, reopen = true;
+  bool rainbowIcon = false;
+  int iconResource() const { return rainbowIcon ? 2 : 1; }
 };
 struct SavedTab {
   wstring path;
@@ -204,6 +206,7 @@ struct Desk {
   bool exporting = false, restoring = false;
   int run(Viewer *, HINSTANCE, int, const wchar_t *);
   void colors();
+  void applyIcon(HWND window) const;
   void appearance();
   void settings();
   void checkUpdates(bool manual);
@@ -235,6 +238,7 @@ struct Desk {
   void tandem(int);
   void position();
   void saveWorkspace(fs::path path = {}, bool portable = false);
+  wstring chooseSavedPair(const fs::path &file);
   void importWorkspace(fs::path);
   void follow(const Anchor &);
   int index(Viewer *v) const { return pair[0] == v ? 0 : pair[1] == v ? 1 : -1; }
