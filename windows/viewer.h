@@ -1,5 +1,6 @@
 #pragma once
 #include "engine.h"
+#include "update.h"
 #include <d2d1.h>
 #include <wrl/client.h>
 #include <commctrl.h>
@@ -11,7 +12,8 @@ namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 using std::wstring;
 constexpr wchar_t product[] = L"Ludicrous PDF";
-constexpr UINT submitView = WM_APP + 3, paneClosed = WM_APP + 4, updateResult = WM_APP + 5;
+constexpr UINT submitView = WM_APP + 3, paneClosed = WM_APP + 4, updateResult = WM_APP + 5,
+               updateProgress = WM_APP + 6;
 enum Control {
   Open = 101,
   Back,
@@ -198,14 +200,16 @@ struct Desk {
   };
   std::deque<Location> trail;
   void updatePair();
-  std::thread updater;
-  std::atomic<bool> checking{false};
+  updates::State update;
   bool exporting = false, restoring = false;
   int run(Viewer *, HINSTANCE, int, const wchar_t *);
   void colors();
   void appearance();
   void settings();
   void checkUpdates(bool manual);
+  void updateFinished(bool downloading, bool success);
+  void startUpdateWorker(bool downloading);
+  void cancelExit();
   void updateTimer();
   void read();
   void store();

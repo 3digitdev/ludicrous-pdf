@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(LudicrousPDF VERSION 0.2.1 LANGUAGES CXX RC)
+project(LudicrousPDF VERSION 0.2.1 LANGUAGES C CXX RC)
 # Ship the runtime inside each module. The C API returns owning buffers to
 # brick_core for disposal, so allocations never cross CRT boundaries.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -26,9 +26,32 @@ add_custom_command(TARGET brick_core POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "$<TARGET_FILE:pdfium>" "$<TARGET_FILE_DIR:brick_core>" VERBATIM)
 
-add_library(viewer STATIC chrome.cpp viewer.cpp engine.cpp editing.cpp desktop.cpp preferences.cpp workspace.cpp)
+# Verify Windows update metadata using the release public key already pinned on Mac.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../macos/Info.plist" app_info)
+string(REGEX MATCH "<key>SUPublicEDKey</key>[ \r\n\t]*<string>([a-zA-Z0-9+/=]+)</string>" public_entry "${app_info}")
+if(NOT public_entry)
+  message(FATAL_ERROR "Missing Ludicrous PDF release public key")
+endif()
+set(update_key "${CMAKE_MATCH_1}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "../macos/Info.plist")
+FetchContent_Declare(monocypher
+  URL https://monocypher.org/download/monocypher-4.0.3.tar.gz
+  URL_HASH SHA512=40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(monocypher)
+if(EXISTS "${monocypher_SOURCE_DIR}/monocypher-4.0.3/src/monocypher.c")
+  set(monocypher_SOURCE_DIR "${monocypher_SOURCE_DIR}/monocypher-4.0.3")
+endif()
+add_library(update_signatures STATIC "${monocypher_SOURCE_DIR}/src/monocypher.c"
+  "${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c")
+target_include_directories(update_signatures PUBLIC "${monocypher_SOURCE_DIR}/src"
+  "${monocypher_SOURCE_DIR}/src/optional")
+install(FILES "${monocypher_SOURCE_DIR}/LICENCE.md" DESTINATION licenses RENAME Monocypher.md)
+
+add_library(viewer STATIC chrome.cpp viewer.cpp engine.cpp editing.cpp desktop.cpp preferences.cpp workspace.cpp update.cpp update_ui.cpp)
+target_compile_definitions(viewer PRIVATE LUDICROUS_VERSION="${PROJECT_VERSION}" LUDICROUS_PUBLIC_KEY="${update_key}")
 target_compile_definitions(viewer PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(viewer PUBLIC brick_core d2d1 comctl32 comdlg32 ole32 shell32 shlwapi dwmapi uxtheme windowsapp winhttp bcrypt)
+target_link_libraries(viewer PUBLIC brick_core d2d1 comctl32 comdlg32 ole32 shell32 shlwapi dwmapi uxtheme windowsapp winhttp bcrypt crypt32 advapi32 update_signatures)
 add_executable(LudicrousPDF WIN32 main.cpp viewer.manifest app.rc)
 target_link_libraries(LudicrousPDF PRIVATE viewer)
 

@@ -320,8 +320,6 @@ void Desk::appearance() {
   arrange();
 }
 Desk::~Desk() {
-  if (updater.joinable())
-    updater.join();
   DeleteObject(font);
   DeleteObject(icons);
   DeleteObject(background);

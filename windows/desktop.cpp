@@ -466,7 +466,7 @@ void Desk::close(Viewer *v) {
     return;
   if (exporting || v->saving) {
     MessageBoxW(main, L"Wait for saving to finish before closing.", product, MB_OK);
-    exiting = false;
+    cancelExit();
     return;
   }
   if (v->checkingClose)
@@ -482,7 +482,7 @@ void Desk::close(Viewer *v) {
       })) {
     EnableWindow(v->window, TRUE);
     v->checkingClose = false;
-    exiting = false;
+    cancelExit();
     v->status(L"Please retry closing when the document is ready.");
   }
 }
@@ -499,7 +499,7 @@ void Desk::finishClose(Viewer *v, bool dirty) {
       return;
     }
     if (answer != IDNO) {
-      exiting = false;
+      cancelExit();
       return;
     }
   }
@@ -529,6 +529,9 @@ void Desk::closed(Viewer *v) {
     // Commit only once every save/discard prompt has succeeded.
     previousSession = std::move(exitSession);
     store();
+    if (update.installing && !update.installer->launch())
+      MessageBoxW(main, L"Could not start Setup. The current version is still installed.", product,
+                  MB_OK | MB_ICONERROR);
     DestroyWindow(main);
     return;
   }
@@ -539,7 +542,16 @@ void Desk::closed(Viewer *v) {
   if (exiting)
     closeAll();
 }
+void Desk::cancelExit() {
+  exiting = false;
+  if (update.installing) {
+    update.installing = false;
+    update.installer.reset();
+  }
+}
 void Desk::closeAll() {
+  if (!update.installing)
+    update.cancel = true;
   if (!exiting)
     captureSession();
   exiting = true;
@@ -736,15 +748,12 @@ LRESULT CALLBACK Desk::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (w == 23)
       a.checkUpdates(false);
     return 0;
+  case updateProgress:
+    if (a.update.progress)
+      SendDlgItemMessageW(a.update.progress, 82, PBM_SETPOS, w, 0);
+    return 0;
   case updateResult:
-    if (w || l == 1)
-      MessageBoxW(
-          h,
-          l == 1
-              ? L"A newer Windows release is available on the Ludicrous PDF GitHub releases page."
-          : l == 0 ? L"No newer Windows build was found."
-                   : L"Could not check for Windows updates. Please try again later.",
-          product, MB_OK);
+    a.updateFinished(w != 0, l != 0);
     return 0;
   case WM_CLOSE:
     if (h == a.other)
@@ -756,8 +765,10 @@ LRESULT CALLBACK Desk::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     a.closed(reinterpret_cast<Viewer *>(l));
     return 0;
   case WM_DESTROY:
-    if (h == a.main)
+    if (h == a.main) {
+      a.update.cancel = true;
       PostQuitMessage(0);
+    }
     return 0;
   }
   return DefWindowProcW(h, m, w, l);
@@ -768,8 +779,9 @@ int Desk::run(Viewer *v, HINSTANCE inst, int show, const wchar_t *path) {
   tests = v->testing;
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
     return 1;
-  INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_TREEVIEW_CLASSES |
-                                                      ICC_TAB_CLASSES | ICC_WIN95_CLASSES};
+  INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS |
+                                                      ICC_TREEVIEW_CLASSES | ICC_TAB_CLASSES |
+                                                      ICC_WIN95_CLASSES};
   InitCommonControlsEx(&controls);
   read();
   colors();
@@ -841,6 +853,13 @@ int Desk::run(Viewer *v, HINSTANCE inst, int show, const wchar_t *path) {
     checkUpdates(false);
   MSG msg{};
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    if (update.progress && (msg.hwnd == update.progress || IsChild(update.progress, msg.hwnd))) {
+      if (!IsDialogMessageW(update.progress, &msg)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+      }
+      continue;
+    }
     if (inspector && (msg.hwnd == inspector || IsChild(inspector, msg.hwnd))) {
       if (!IsDialogMessageW(inspector, &msg)) {
         TranslateMessage(&msg);

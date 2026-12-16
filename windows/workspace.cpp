@@ -4,7 +4,6 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
-#include <winhttp.h>
 #include <bcrypt.h>
 #include <fstream>
 #include <cmath>
@@ -898,81 +897,4 @@ void Desk::tandem(int id) {
   for (auto r : pair)
     InvalidateRect(r->pane, nullptr, FALSE);
   saveWorkspace();
-}
-
-namespace {
-struct Internet {
-  HINTERNET h;
-  ~Internet() {
-    if (h)
-      WinHttpCloseHandle(h);
-  }
-};
-int latestWindows() {
-  Internet session{
-      WinHttpOpen(L"LudicrousPDF/0.2.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
-  require(session.h);
-  WinHttpSetTimeouts(session.h, 3000, 3000, 4000, 5000);
-  Internet host{WinHttpConnect(session.h, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0)};
-  Internet request{WinHttpOpenRequest(host.h, L"GET",
-                                      L"/repos/3digitdev/ludicrous-pdf/releases?per_page=20",
-                                      nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE)};
-  require(request.h && WinHttpSendRequest(request.h, nullptr, 0, nullptr, 0, 0, 0) &&
-          WinHttpReceiveResponse(request.h, nullptr));
-  DWORD status = 0, n = sizeof(status);
-  require(WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                              nullptr, &status, &n, nullptr) &&
-          status == 200);
-  std::string body;
-  char block[8192];
-  do {
-    require(WinHttpReadData(request.h, block, sizeof(block), &n));
-    body.append(block, n);
-    require(body.size() < 2000000);
-  } while (n);
-  for (auto record : Array::Parse(wide(body))) {
-    auto release = record.GetObject();
-    if (release.GetNamedBoolean(L"draft") || release.GetNamedBoolean(L"prerelease"))
-      continue;
-    auto tag = stringOf(release, L"tag_name");
-    int major, minor, patch;
-    auto first = tag.find_first_of(L"0123456789");
-    if (first == wstring::npos ||
-        swscanf_s(tag.c_str() + first, L"%d.%d.%d", &major, &minor, &patch) != 3)
-      continue;
-    if (std::tuple(major, minor, patch) <= std::tuple(0, 2, 1))
-      continue;
-    for (auto asset : release.GetNamedArray(L"assets")) {
-      auto name = stringOf(asset.GetObject(), L"name");
-      std::transform(name.begin(), name.end(), name.begin(), towlower);
-      if (name.ends_with(L".exe") || name.ends_with(L".msi") || name.ends_with(L".msix") ||
-          (name.ends_with(L".zip") && name.find(L"win") != wstring::npos))
-        return 1;
-    }
-  }
-  return 0;
-}
-} // namespace
-void Desk::updateTimer() {
-  KillTimer(main, 23);
-  if (prefs.updates && !tests)
-    SetTimer(main, 23, 3600000, nullptr);
-}
-void Desk::checkUpdates(bool manual) {
-  if (tests || checking.exchange(true))
-    return;
-  if (updater.joinable())
-    updater.join();
-  updater = std::thread([this, manual, h = main] {
-    int result = -1;
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    try {
-      result = latestWindows();
-    } catch (...) {
-    }
-    CoUninitialize();
-    if (manual || result == 1)
-      PostMessageW(h, updateResult, manual, result);
-    checking = false;
-  });
 }

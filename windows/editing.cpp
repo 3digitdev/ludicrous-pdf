@@ -522,14 +522,22 @@ void Viewer::saveTo(wstring to, bool closeAfter) {
   bool resumeExit = closeAfter && desk->exiting;
   if (closeAfter)
     desk->exiting = false;
-  if (to.empty() || saving || !pages)
+  auto abortSave = [&] {
+    if (closeAfter)
+      desk->cancelExit();
+  };
+  if (to.empty() || saving || !pages) {
+    abortSave();
     return;
+  }
   if (_wcsicmp(fs::path(to).extension().c_str(), L".pdf")) {
+    abortSave();
     status(L"Choose a .pdf file for this copy.");
     return;
   }
   for (auto *v : desk->docs)
     if (!_wcsicmp(v->path.c_str(), to.c_str())) {
+      abortSave();
       status(L"Choose a different destination from an open PDF.");
       return;
     }
@@ -544,6 +552,8 @@ void Viewer::saveTo(wstring to, bool closeAfter) {
         engine.deliver([this, ok, closeAfter, resumeExit] {
           saving = false;
           status(ok ? L"Copy saved." : L"Could not save this copy. Your changes are still open.");
+          if (!ok && closeAfter)
+            desk->cancelExit();
           if (ok && closeAfter) {
             desk->exiting = resumeExit;
             desk->close(this);
@@ -551,6 +561,7 @@ void Viewer::saveTo(wstring to, bool closeAfter) {
         });
       })) {
     saving = false;
+    abortSave();
     status(L"Please retry when the document is ready.");
   }
 }

@@ -38,7 +38,14 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.22000
+#ifdef TestDestination
+  #ifndef FilesOnly
+    #error A test destination requires FilesOnly
+  #endif
+DefaultDirName={#TestDestination}
+#else
 DefaultDirName={localappdata}\Programs\Ludicrous PDF
+#endif
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 WizardStyle=modern dynamic
@@ -84,7 +91,21 @@ Root: HKCU; Subkey: "{#Registry}RegisteredApplications"; ValueType: string; Valu
 [Run]
 Filename: "{app}\{#Exe}"; Description: "Launch Ludicrous PDF"; Flags: nowait postinstall skipifsilent
 
+Filename: "{app}\{#Exe}"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: Updating
+
 [Code]
+function Updating: Boolean;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:LUDICROUSUPDATEPID|0}'), 0) > 0;
+end;
+
+function OpenProcess(Access: Cardinal; Inherit: Boolean; ProcessID: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Timeout: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
 function DirIsEmpty(const Path: String): Boolean;
 var
   Entry: TFindRec;
@@ -107,8 +128,29 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Current, Incoming: Int64;
   Folder, Previous: String;
+  Parent: THandle;
 begin
   Result := '';
+  if Updating then begin
+    { Request synchronization only. Never terminate another process. }
+    Parent := OpenProcess($00100000, False, StrToIntDef(ExpandConstant('{param:LUDICROUSUPDATEPID|0}'), 0));
+    if Parent <> 0 then begin
+      try
+        if WaitForSingleObject(Parent, 30000) <> 0 then begin
+          Result := 'Ludicrous PDF is still running. Close it before updating.';
+          exit;
+        end;
+      finally
+        CloseHandle(Parent);
+      end;
+    end;
+#ifndef TestId
+    if CheckForMutexes('Local\3digitdev.LudicrousPDF.Viewer') then begin
+      Result := 'Close all other Ludicrous PDF windows before updating.';
+      exit;
+    end;
+#endif
+  end;
   Folder := ExpandConstant('{app}');
   if DirExists(Folder) and not DirIsEmpty(Folder) then begin
 #ifdef FilesOnly
