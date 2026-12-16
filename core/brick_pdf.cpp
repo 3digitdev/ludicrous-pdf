@@ -18,6 +18,8 @@
 #include <vector>
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
+#elif defined(_WIN32)
+#include <windows.h>
 #endif
 
 namespace {
@@ -248,6 +250,7 @@ BrickDocument *brick_open(const char *path, const char *password,
   brick_initialize();
   auto *d = new BrickDocument;
   d->host = host;
+  // The pinned PDFium accepts UTF-8 paths on Windows (see windows/save_test.py).
   d->pdf = FPDF_LoadDocument(path, password);
   if (!d->pdf) {
     delete d;
@@ -257,7 +260,9 @@ BrickDocument *brick_open(const char *path, const char *password,
   d->info.xfa_disabled = 1;
   d->info.Release = release;
   d->info.FFI_Invalidate = invalidate;
-  // Leave FFI_OutputSelectedRect unset so PDFium paints form text selections.
+  // PDFium draws its own field selection when this optional callback is
+  // absent. Providing a no-op opts into host drawing and hides the selection.
+  d->info.FFI_OutputSelectedRect = nullptr;
   d->info.FFI_SetCursor = cursor;
   d->info.FFI_SetTimer = setTimer;
   d->info.FFI_KillTimer = killTimer;
@@ -808,7 +813,23 @@ int brick_save_file(BrickDocument *d, const char *path) {
   FORM_ForceToKillFocus(d->form);
   FORM_DoDocumentAAction(d->form, FPDFDOC_AACTION_WS);
   struct FileWriter { FPDF_FILEWRITE base; FILE *file; } writer{};
+#if defined(_WIN32)
+  // The CRT's narrow file APIs use the active code page, unlike PDFium.
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, nullptr, 0);
+  if (n <= 1) return 0;
+  std::wstring destination(n, L'\0');
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
+                           destination.data(), n)) return 0;
+  destination.pop_back();
+  std::wstring temporary;
+  for (int attempt = 0; attempt < 16 && !writer.file; ++attempt) {
+    temporary = destination + L"." + std::to_wstring(GetCurrentProcessId()) +
+                L"." + std::to_wstring(attempt) + L".tmp";
+    if (_wfopen_s(&writer.file, temporary.c_str(), L"wbx") != EEXIST) break;
+  }
+#else
   writer.file = std::fopen(path, "wb");
+#endif
   if (!writer.file) return 0;
   writer.base.version = 1;
   writer.base.WriteBlock = [](FPDF_FILEWRITE *base, const void *data, unsigned long size) -> int {
@@ -817,7 +838,14 @@ int brick_save_file(BrickDocument *d, const char *path) {
   };
   bool saved = FPDF_SaveAsCopy(d->pdf, &writer.base, FPDF_NO_INCREMENTAL);
   if (std::fclose(writer.file) != 0) saved = false;
+#if defined(_WIN32)
+  if (saved)
+    saved = MoveFileExW(temporary.c_str(), destination.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+  if (!saved) DeleteFileW(temporary.c_str());
+#else
   if (!saved) std::remove(path);
+#endif
   return saved ? 1 : 0;
 }
 int brick_focus_field(BrickDocument *d, const char *name) {

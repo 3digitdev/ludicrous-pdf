@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise actual mouse/form events through Brick's native PDFium/V8 core."""
 import ctypes as C
+import os
 import json
 from pathlib import Path
 import sys
@@ -9,7 +10,7 @@ from pypdf import PdfReader
 ROOT=Path(__file__).resolve().parents[2]
 SAMPLE=ROOT/'samples/wayfarer-character-sheet.pdf'
 LAYOUT=json.loads((ROOT/'samples/character-sheet-layout.json').read_text())
-lib=C.CDLL(str(ROOT/'tmp/libbrick-sample-tests.dylib'))
+lib=C.CDLL(os.environ.get("BRICK_TEST_LIBRARY", str(ROOT/'tmp/libbrick-sample-tests.dylib')))
 class Buffer(C.Structure):
     _fields_=[('data',C.c_void_p),('length',C.c_size_t),('width',C.c_int),('height',C.c_int),('stride',C.c_int)]
 Alert=C.CFUNCTYPE(C.c_int,C.c_void_p,C.c_char_p,C.c_char_p,C.c_int)

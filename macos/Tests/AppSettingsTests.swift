@@ -9,6 +9,8 @@ struct AppSettingsTests {
     let settings = AppSettings(defaults: defaults)
     precondition(settings.appearance == .system && settings.fontSize == 13 && settings.fontFamily == "System")
     precondition(settings.defaultFit == .width && settings.showSidebar && settings.confirmLinks && settings.checkUpdates)
+    precondition(settings.reopenPDFs && settings.sessionData == nil)
+    settings.sessionData = Data([1, 2, 3])
     settings.appearance = .dark
     settings.fontFamily = "Helvetica"
     settings.fontSize = 17
@@ -20,6 +22,13 @@ struct AppSettingsTests {
     precondition(restored.appearance == .dark && restored.fontFamily == "Helvetica" && restored.fontSize == 17)
     precondition(restored.defaultFit == .page && !restored.showSidebar && !restored.confirmLinks && !restored.checkUpdates)
     precondition(restored.font().pointSize == 17)
+    precondition(restored.sessionData == Data([1, 2, 3]))
+    restored.reopenPDFs = false
+    precondition(!settings.reopenPDFs && settings.sessionData == nil)
+    settings.reopenPDFs = true
+    precondition(restored.sessionData == nil)
+    settings.reopenPDFs = false
+    print("PASS disabling session restore clears the saved session")
     print("PASS settings persist across instances, including appearance, fonts, and reading defaults")
     settings.fontSize = 999
     precondition(settings.fontSize == 20)
@@ -33,6 +42,7 @@ struct AppSettingsTests {
     defaults.set(["/tmp/character.pdf"], forKey: "Brick.RecentDocuments")
     defaults.set(Data([1, 2, 3]), forKey: "Brick.Bookmarks./tmp/character.pdf")
     settings.reset()
+    precondition(settings.reopenPDFs && settings.sessionData == nil)
     precondition(settings.appearance == .system && settings.fontFamily == "System" && settings.fontSize == 13)
     precondition(settings.showSidebar && settings.confirmLinks && settings.defaultFit == .width && settings.checkUpdates)
     precondition(defaults.stringArray(forKey: "Brick.RecentDocuments") == ["/tmp/character.pdf"])

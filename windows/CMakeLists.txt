@@ -1,0 +1,66 @@
+cmake_minimum_required(VERSION 3.24)
+project(LudicrousPDF VERSION 0.2.0 LANGUAGES CXX RC)
+# Ship the runtime inside each module. The C API returns owning buffers to
+# brick_core for disposal, so allocations never cross CRT boundaries.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if(NOT WIN32 OR NOT MSVC OR NOT MSVC_CXX_ARCHITECTURE_ID STREQUAL "x64")
+  message(FATAL_ERROR "Use MSVC x64 (Visual Studio or Ninja Multi-Config)")
+endif()
+
+# Match scripts/fetch-pdfium.sh. Keep Windows binaries out of the Mac vendor tree.
+include(FetchContent)
+FetchContent_Declare(pdfium_win
+  URL https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8206/pdfium-v8-win-x64.tgz
+  URL_HASH SHA256=e191876ad63ba83c104599daf331f1357e533ae945ebe8f6b89d288eea980d62
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(pdfium_win)
+find_package(PDFium CONFIG REQUIRED PATHS "${pdfium_win_SOURCE_DIR}" NO_DEFAULT_PATH)
+
+add_library(brick_core SHARED ../core/brick_pdf.cpp)
+target_compile_features(brick_core PUBLIC cxx_std_20)
+target_compile_definitions(brick_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(brick_core PUBLIC ../core/include)
+target_link_libraries(brick_core PRIVATE pdfium)
+set_target_properties(brick_core PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+add_custom_command(TARGET brick_core POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "$<TARGET_FILE:pdfium>" "$<TARGET_FILE_DIR:brick_core>" VERBATIM)
+
+add_library(viewer STATIC chrome.cpp viewer.cpp engine.cpp editing.cpp desktop.cpp preferences.cpp workspace.cpp)
+target_compile_definitions(viewer PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(viewer PUBLIC brick_core d2d1 comctl32 comdlg32 ole32 shell32 shlwapi dwmapi uxtheme windowsapp winhttp bcrypt)
+add_executable(LudicrousPDF WIN32 main.cpp viewer.manifest app.rc)
+target_link_libraries(LudicrousPDF PRIVATE viewer)
+
+# A local, self-contained app folder with the runtime and its notices.
+install(TARGETS LudicrousPDF brick_core RUNTIME DESTINATION .)
+install(FILES "$<TARGET_FILE:pdfium>" ../samples/wayfarer-character-sheet.pdf DESTINATION .)
+install(FILES ../LICENSE DESTINATION . RENAME LICENSE.txt)
+install(FILES "${pdfium_win_SOURCE_DIR}/LICENSE" DESTINATION . RENAME PDFium-LICENSE.txt)
+install(DIRECTORY "${pdfium_win_SOURCE_DIR}/licenses" DESTINATION .)
+
+include(CTest)
+if(BUILD_TESTING)
+  find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../tmp")
+  foreach(script tests/search_rotation tests/text_annotations tests/editing samples/tests/check_interactions)
+    get_filename_component(name "${script}" NAME)
+    add_test(NAME ${name} COMMAND "${Python3_EXECUTABLE}" -X utf8
+      "${CMAKE_CURRENT_SOURCE_DIR}/../${script}.py")
+    set_tests_properties(${name} PROPERTIES TIMEOUT 90
+      ENVIRONMENT "BRICK_TEST_LIBRARY=$<TARGET_FILE:brick_core>")
+  endforeach()
+  add_test(NAME windows_save COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/save_test.py" "$<TARGET_FILE:brick_core>")
+  set_tests_properties(windows_save PROPERTIES TIMEOUT 30)
+
+  add_executable(desktop_test desktop_test.cpp viewer.manifest app.rc)
+  target_link_libraries(desktop_test PRIVATE viewer psapi dxgi)
+  add_test(NAME desktop_smoke COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>")
+  add_test(NAME desktop_features COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>" --features)
+  add_test(NAME desktop_session COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop_test.py" "$<TARGET_FILE:desktop_test>" --session)
+  set_tests_properties(desktop_smoke desktop_features desktop_session PROPERTIES TIMEOUT 45 LABELS desktop)
+endif()

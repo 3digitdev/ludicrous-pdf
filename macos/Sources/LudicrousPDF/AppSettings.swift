@@ -32,6 +32,17 @@ final class AppSettings {
     get { defaults.object(forKey: prefix + "showSidebar") as? Bool ?? true }
     set { save(newValue, "showSidebar") }
   }
+  var reopenPDFs: Bool {
+    get { defaults.object(forKey: prefix + "reopenPDFs") as? Bool ?? true }
+    set {
+      if !newValue { defaults.removeObject(forKey: prefix + "session") }
+      save(newValue, "reopenPDFs")
+    }
+  }
+  var sessionData: Data? {
+    get { reopenPDFs ? defaults.data(forKey: prefix + "session") : nil }
+    set { defaults.set(reopenPDFs ? newValue : nil, forKey: prefix + "session") }
+  }
   var confirmLinks: Bool {
     get { defaults.object(forKey: prefix + "confirmLinks") as? Bool ?? true }
     set { save(newValue, "confirmLinks") }

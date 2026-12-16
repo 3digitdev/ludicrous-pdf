@@ -128,6 +128,10 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   var onOpenURLs: (([URL]) -> Void)?
   var onDroppedURLs: (([URL]) -> Void)?
   var onClosed: ((ReaderWindow) -> Void)?
+  var onWillClose: ((ReaderWindow) -> Void)?
+  var launchPosition: TandemPosition?
+  var contentsVisible: Bool { !sidebar.isHidden }
+  var sessionPosition: TandemPosition { launchPosition ?? pendingPosition ?? capturePosition() }
   var onActivated: (() -> Void)?
   private(set) var openingURL: URL?
   var isOpening = false
@@ -1004,17 +1008,21 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
         case .page: fit = .page; fitPicker.selectItem(at: 1)
         case .actual: fit = .manual; zoom = 1; fitPicker.selectItem(at: 2)
         }
+        if let position = launchPosition {
+          restorePosition(position, launching: true)
+        }
         if isSelectedTab {
-          go(to: 0)
+          go(to: currentPage, recordHistory: false)
           if let window, !(window.firstResponder is NSText), canvas.window === window { window.makeFirstResponder(canvas) }
         } else {
           engine.setActive(false)
           engineActive = false
-          pageField.stringValue = "1"
+          pageField.stringValue = String(currentPage + 1)
           sizePageField()
         }
         showZoomControls(true)
         onDocumentOpened?(url)
+        launchPosition = nil
         tandemReady?()
       case .failure(let error):
         spinner.stopAnimation(nil)
@@ -1022,6 +1030,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
         if (error as NSError).code == 4 {
           askPassword(url)
         } else {
+          launchPosition = nil
           if tandem == nil { tandemReady = nil }
           showError(error.localizedDescription)
         }
@@ -1038,7 +1047,10 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     alert.accessoryView = field
     alert.beginSheetModal(for: presentationWindow!) { [weak self] answer in
       if answer == .alertFirstButtonReturn { self?.load(url, password: field.stringValue) }
-      else if self?.tandem == nil { self?.tandemReady = nil }
+      else {
+        self?.launchPosition = nil
+        if self?.tandem == nil { self?.tandemReady = nil }
+      }
     }
     alert.window.initialFirstResponder = field
   }
@@ -1275,6 +1287,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     }
   }
   func windowWillClose(_ notification: Notification) {
+    onWillClose?(self)
     isClosing = true
     tandem?.readerClosed(self)
     resizeWork?.cancel()
@@ -1718,7 +1731,7 @@ extension ReaderWindow {
       pageOffsetX: (scroll.contentView.bounds.minX - canvas.pageRect.minX) / max(1, canvas.pageRect.width),
       pageOffsetY: (scroll.contentView.bounds.minY - canvas.pageRect.minY) / max(1, canvas.pageRect.height))
   }
-  func restorePosition(_ position: TandemPosition) {
+  func restorePosition(_ position: TandemPosition, launching: Bool = false) {
     clearPageCache()
     pageMode = position.pageMode.flatMap(PDFPageMode.init(rawValue:)) ?? .single
     pageLayout.mode = pageMode
@@ -1729,7 +1742,10 @@ extension ReaderWindow {
     fit = position.fit == "width" ? .width : position.fit == "page" ? .page : .manual
     fitPicker.selectItem(at: fit == .width ? 0 : fit == .page ? 1 : zoom == 1 ? 2 : 3)
     pendingPosition = position
-    go(to: min(position.page, max(0, (info?.pages ?? 1) - 1)))
+    let page = min(max(0, position.page), max(0, (info?.pages ?? 1) - 1))
+    // Loading a restored background tab must not fetch or render its page.
+    if launching { currentPage = page }
+    else { go(to: page) }
   }
   func setPresentationVisible(_ visible: Bool) {
     presentationVisible = visible

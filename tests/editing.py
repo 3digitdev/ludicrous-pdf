@@ -1,5 +1,6 @@
 """Focused PDFium clipboard-state and persistent highlight operations."""
 import ctypes as C
+import os
 from pathlib import Path
 from reportlab.pdfgen import canvas
 from pypdf import PdfReader
@@ -12,7 +13,7 @@ c.acroForm.textfield(name='Name', x=52,y=535,width=240,height=26,value='Ada')
 c.acroForm.textfield(name='ReadOnly', x=52,y=450,width=240,height=26,value='Fixed',fieldFlags='readOnly')
 c.acroForm.textfield(name='Secret', x=52,y=365,width=240,height=26,value='',fieldFlags='password')
 c.showPage(); c.drawString(52,675,'Another page.'); c.showPage(); c.save()
-lib=C.CDLL(str(root/'tmp/libbrick-editing-tests.dylib'))
+lib=C.CDLL(os.environ.get("BRICK_TEST_LIBRARY", str(root/'tmp/libbrick-editing-tests.dylib')))
 class Host(C.Structure): _fields_=[('context',C.c_void_p),('navigate',C.c_void_p),('uri',C.c_void_p),('alert',C.c_void_p)]
 class Rect(C.Structure): _fields_=[('x',C.c_double),('y',C.c_double),('width',C.c_double),('height',C.c_double)]
 class State(C.Structure): _fields_=[('flags',C.c_int),('focus',Rect)]
@@ -40,20 +41,34 @@ d=open_pdf(str(fixture).encode(),None,Host()); assert d
 try:
  assert select(d,0)
  assert state(d).flags & 64 and state(d).flags & 128 and not state(d).flags & 2
- assert focus(d,b'Name') and all_text(d)
+ assert focus(d,b'Name')
+ # Confirm a real field selection changes the background, not just the caret.
+ def field_pixels():
+  pixels=data(render(d,612,792))
+  return [pixels[i:i+3] for y in range(233,255)
+          for i in range((y*612+54)*4,(y*612+88)*4,4)]
+ normal=field_pixels()
+ assert all_text(d)
+ highlighted=field_pixels()
+ def area(a,b):
+  return sum(max(abs(x-y) for x,y in zip(p,q))>64 for p,q in zip(a,b))
+ assert area(normal,highlighted)>110, 'Field selection has no visible background'
+ key=bind('brick_input',C.c_int,C.c_void_p,C.c_int,C.c_double,C.c_double,C.c_int,C.c_int)
+ key(d,3,0,0,39,0) # right arrow collapses the selection
+ assert not data(selected(d)) and area(normal,field_pixels())<65
+ key(d,1,55,548,0,0)
+ key(d,0,69,548,0,64)
+ assert data(selected(d))==b'Ad' and area(normal,field_pixels())>90
+ key(d,2,69,548,0,0)
+ assert data(selected(d))==b'Ad' and area(normal,field_pixels())>90
+ assert all_text(d)
+ print('PASS visible field selection on drag, select all and arrow key clearing')
  assert state(d).flags & 1 and state(d).flags & 2 and state(d).flags & 4
  assert data(selected(d))==b'Ada'
  replace(d,text('')); all_text(d); assert data(selected(d))==b''
  assert state(d).flags & 8 and undo(d); all_text(d); assert data(selected(d))==b'Ada'
  assert state(d).flags & 16 and redo(d); all_text(d); assert data(selected(d))==b''
- replace(d,text('Mira'))
- plain=data(render(d,612,792))
- all_text(d); assert data(selected(d))==b'Mira'
- highlighted=data(render(d,612,792))
- # The selection must change more than the narrow caret in the field.
- assert sum(plain[i:i+3]!=highlighted[i:i+3] for y in range(231,257)
-            for i in range((y*612+52)*4,(y*612+292)*4,4)) > 50
- print('PASS selected form text is visibly highlighted')
+ replace(d,text('Mira')); all_text(d); assert data(selected(d))==b'Mira'
  focus(d,b'ReadOnly'); assert not state(d).flags & 2
  assert data(value(d,b'Name'))==b'Mira'
  replace(d,text('Broken')); assert data(value(d,b'ReadOnly'))==b'Fixed'
