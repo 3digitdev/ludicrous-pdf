@@ -1,6 +1,7 @@
 from pathlib import Path
 from reportlab.pdfgen import canvas
 from pypdf import PdfWriter
+from pypdf.actions import JavaScript
 
 root = Path(__file__).resolve().parents[1] / 'tmp'
 root.mkdir(exist_ok=True)
@@ -21,6 +22,6 @@ document('Tandem A.pdf', ['The dragon guards the northern bridge.', 'A quiet mou
 document('Tandem B.pdf', ['Northern lands and crossings.', 'A dragon watches the northern bridge at dusk.', 'An unrelated guide to the foothills.'])
 document('Tandem B revised.pdf', ['A new preface.', 'Northern lands and crossings.', 'A dragon watches the northern bridge at dusk.', 'An unrelated guide to the foothills.'])
 w = PdfWriter(clone_from=root/'Tandem A.pdf')
-w.add_js('this.timer = app.setTimeOut("this.getField(\'Name\').value = \'Timer Test\';", 30);')
+w.add_open_action(JavaScript('this.timer = app.setTimeOut("this.getField(\'Name\').value = \'Timer Test\';", 30);'))
 timed = root/'Tandem A timed.pdf'; w.write(timed); timed.replace(root/'Tandem A.pdf')
 print(root)

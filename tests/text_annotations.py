@@ -5,6 +5,7 @@ from pathlib import Path
 from reportlab.pdfgen import canvas
 from pypdf import PdfReader
 from pypdf import PdfWriter
+from pypdf.actions import JavaScript
 from pypdf.generic import DictionaryObject, NameObject, TextStringObject
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,7 +117,7 @@ try:
 finally: close(doc)
 
 w = PdfWriter(clone_from=fixture)
-w.add_js('this.timer = app.setTimeOut("this.getField(\'OpenCount\').value = 42;", 40);')
+w.add_open_action(JavaScript('this.timer = app.setTimeOut("this.getField(\'OpenCount\').value = 42;", 40);'))
 timed = ROOT/'tmp/text-selection-timer.pdf'; w.write(timed)
 doc = open_pdf(str(timed).encode(), None, Host()); assert doc
 try:
