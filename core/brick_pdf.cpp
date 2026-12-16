@@ -2,6 +2,7 @@
 #include "fpdf_annot.h"
 #include "fpdf_doc.h"
 #include "fpdf_formfill.h"
+#include "fpdf_fwlevent.h"
 #include "fpdf_save.h"
 #include "fpdf_text.h"
 #include "fpdfview.h"
@@ -85,6 +86,7 @@ struct BrickDocument {
   std::vector<Node> outline;
   std::map<int, Timer> timers;
   int nextTimer = 1;
+  bool translatedBackspace = false;
 };
 namespace {
 BrickDocument *owner(FPDF_FORMFILLINFO *info) {
@@ -106,7 +108,6 @@ void changed(FPDF_FORMFILLINFO *i) {
   d->repaint = true;
 }
 void cursor(FPDF_FORMFILLINFO *, int) {}
-void selected(FPDF_FORMFILLINFO *, FPDF_PAGE, double, double, double, double) {}
 void textfocus(FPDF_FORMFILLINFO *, FPDF_WIDESTRING, FPDF_DWORD, FPDF_BOOL) {}
 void release(FPDF_FORMFILLINFO *) {}
 FPDF_PAGE getPage(FPDF_FORMFILLINFO *i, FPDF_DOCUMENT, int index) {
@@ -258,7 +259,7 @@ BrickDocument *brick_open(const char *path, const char *password,
   d->info.xfa_disabled = 1;
   d->info.Release = release;
   d->info.FFI_Invalidate = invalidate;
-  d->info.FFI_OutputSelectedRect = selected;
+  // Leave FFI_OutputSelectedRect unset so PDFium paints form text selections.
   d->info.FFI_SetCursor = cursor;
   d->info.FFI_SetTimer = setTimer;
   d->info.FFI_KillTimer = killTimer;
@@ -643,6 +644,9 @@ int brick_input(BrickDocument *d, int kind, double x, double y, int key,
                 int modifiers) {
   if (!d || !d->page)
     return 0;
+  // Some hosts send only key events; Win32 can also send WM_CHAR for
+  // the same Backspace. PDFium edits on the character, exactly once.
+  if (kind != 0 && kind != 5) d->translatedBackspace = false;
   switch (kind) {
   case 0:
     return FORM_OnMouseMove(d->form, d->page, modifiers, x, y);
@@ -651,12 +655,22 @@ int brick_input(BrickDocument *d, int kind, double x, double y, int key,
   case 2:
     return FORM_OnLButtonUp(d->form, d->page, modifiers, x, y);
   case 3:
+    if (key == FWL_VKEY_A && modifiers == FWL_EVENTFLAG_ControlKey)
+      return brick_select_all(d);
+    if (key == FWL_VKEY_Back && (brick_edit_state(d).flags & 2)) {
+      d->translatedBackspace = true;
+      return FORM_OnChar(d->form, d->page, FWL_VKEY_Back, modifiers);
+    }
     return FORM_OnKeyDown(d->form, d->page, key, modifiers);
   case 4:
     return FORM_OnKeyUp(d->form, d->page, key, modifiers);
   case 6:
     return FORM_OnLButtonDoubleClick(d->form, d->page, modifiers, x, y);
   case 5:
+    if (d->translatedBackspace) {
+      d->translatedBackspace = false;
+      if (key == FWL_VKEY_Back) return 1;
+    }
     return FORM_OnChar(d->form, d->page, key, modifiers);
   default:
     return 0;

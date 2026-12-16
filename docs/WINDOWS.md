@@ -53,3 +53,13 @@ Use the Mac cache limits as starting bounds: 24 million retained pixels solo, 12
 - Support form input, clipboard permissions, timers, selection, annotation editing, undo and Save Copy. Match AppColors.swift orange (sRGB 1, 0.76, 0.57 with 0.32 normal and 0.48 active opacity). Validate password fields and keyboard accessibility.
 - Port Tandem using TandemModels.swift, TandemSession.swift and macos/Tests/TandemTests.swift. Match version 1 JSON, identifiers, dates and bounds. Preserve Mac bookmark data as opaque metadata and allow Windows users to relink missing paths. Round-trip .tandem references and portable .tandempdf packages on both OSes. Cover split/separate windows, active pane routing, saved positions, cross-document links, notes, and Find in Other PDF. Keep browser search separate.
 - Before distribution, choose a Windows installer, signing and update strategy. Include PDFium and third-party license notices. Verify installation, open-with, upgrades and uninstall on a clean PC. The existing publish.sh, Sparkle feed and Keychain credentials are Mac-only.
+
+## Check form selection and deletion in the Windows viewer
+
+Run `python windows/check.py` from the checkout root. To repeat only the engine editing checks after building, run `ctest --test-dir tmp/windows -C Release -R "^editing$" --output-on-failure`. These checks drive the DLL directly. Also test the actual Windows message loop:
+
+1. Open a copy of the character sheet or the generated `tmp/editing.pdf`. Click the Name field in the generated fixture and immediately press Ctrl+A. Only the field contents should be visibly selected. Type MiraXYZ.
+2. Backspace once should leave MiraXY. Shift+Left twice should highlight XY. Backspace should leave Mira. Home, Shift+Right, Delete should leave ira.
+3. Drag across the remaining text. Confirm the highlight tracks the pointer. Type a replacement, click away, save a copy, reopen and verify. Check that checkboxes, read-only fields, password copy restrictions, page navigation outside fields, and native search/page text boxes still work.
+
+For integration, forward events in order on the engine worker through brick_input. Use PDFium modifier bits (Shift 1, Ctrl 2, Alt 4, left button 64). Route Ctrl+A to the focused form before page shortcuts. Preserve WM_KEYDOWN, translated WM_CHAR and WM_KEYUP order. The core translates VK_BACK and consumes its matching character once. Do not also delete in the UI. Forward Delete is VK_DELETE. Redraw after selection changes, including coalesced mouse drags, even when the document is clean. Leave FFI_OutputSelectedRect unset so PDFium draws selected text. Never commit the user's test PDF or its saved copies.
