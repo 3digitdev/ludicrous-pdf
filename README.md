@@ -8,7 +8,7 @@ A fast, open-source PDF viewer for macOS. Built with Swift, AppKit, and PDFium, 
 
 Requires macOS 13 or later. Apple Silicon and Intel are included. This early release is locally signed, not Apple-notarized; macOS may require [first-launch approval](https://support.apple.com/en-us/102445).
 
-Windows and Linux versions are planned; they are not available yet.
+The [Windows x64 port](docs/WINDOWS.md) is in development. Windows and Linux downloads are not yet available.
 
 ## Features
 
