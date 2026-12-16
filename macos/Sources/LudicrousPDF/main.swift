@@ -330,7 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     add(app, "Quit \(AppIdentity.name)", #selector(NSApplication.terminate(_:)), "q")
     let file = menu("File")
     command(file, "Open…", #selector(ReaderWindow.openDocument(_:)), "o")
-    add(file, "New Tab", #selector(newTab(_:)), "t", target: self)
+    add(file, "New Tab", #selector(newWindowForTab(_:)), "t", target: self)
     let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
     recentMenu.delegate = self
     recentMenu.autoenablesItems = false
@@ -460,12 +460,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     NSApp.orderFrontStandardAboutPanel(options: options)
   }
   @objc private func settingsChanged() { AppSettings.shared.applyAppearance() }
-  @objc private func newTab(_ sender: Any?) {
-    let anchor = activeReader
+  @objc func newWindowForTab(_ sender: Any?) {
+    let host = activeReader?.presentationWindow
     let reader = makeReader()
-    anchor?.presentationWindow?.addTabbedWindow(reader.window!, ordered: .above)
+    guard let window = reader.window else { return }
+    // Restored Tandem windows opt out of automatic grouping during launch.
+    if host?.tabbingMode == .disallowed { host?.tabbingMode = .preferred }
+    host?.addTabbedWindow(window, ordered: .above)
     reader.showWindow(nil)
-    reader.window?.makeKeyAndOrderFront(nil)
+    window.tabGroup?.selectedWindow = window
+    window.makeKeyAndOrderFront(nil)
   }
   func menuNeedsUpdate(_ menu: NSMenu) { if menu === recentMenu { updateRecentMenu() } }
   private func updateRecentMenu() {
@@ -616,6 +620,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
   private func capture(_ reader: ReaderWindow) {
     guard let output = argument("--snapshot") else { return }
+    if CommandLine.arguments.contains("--new-tab-smoke"), let host = reader.window {
+      if let session = reader.tandem {
+        host.tabbingMode = .disallowed
+        session.activate(session.readers[1])
+      }
+      let original = reader.info?.url
+      let count = readers.count
+      for offset in 1...2 {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: NSApp.keyWindow!.windowNumber,
+          context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!
+        NSApp.sendEvent(event)
+        precondition(readers.count == count + offset && readers.last?.info == nil)
+        let tab = readers.last!.window!
+        precondition(host.tabGroup != nil && tab.tabGroup === host.tabGroup)
+        precondition(host.tabGroup?.selectedWindow === tab && NSApp.keyWindow === tab)
+      }
+      precondition(reader.info?.url == original)
+      print("PASS Cmd+T opens and selects new empty tabs in the current window")
+      NSApp.terminate(nil)
+      return
+    }
     if CommandLine.arguments.contains("--navigation-smoke"), let window = reader.window {
       precondition((reader.info?.pages ?? 0) >= 10)
       reader.setPageMode(continuous: false, facing: false)
