@@ -41,7 +41,7 @@ info['CFBundleIdentifier'] += '.preview'
 # Keep the preview artwork cached; no icon generation on unchanged builds.
 preview = root/'tmp/preview-icon'
 preview.mkdir(parents=True, exist_ok=True)
-icon_inputs = [root/'macos/Resources/AppIcon.png', root/'scripts/build-preview-icon.swift']
+icon_inputs = [root/'assets/AppIcon.png', root/'scripts/build-preview-icon.swift']
 icon_stamp = preview/'inputs.sha256'
 icon_fingerprint = fingerprint(icon_inputs)
 if not all((preview/name).is_file() for name in ['AppIcon.png', 'AppIcon.icns']) or not icon_stamp.exists() or icon_stamp.read_text() != icon_fingerprint:

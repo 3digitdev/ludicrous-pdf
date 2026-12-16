@@ -1,68 +1,85 @@
-# Ludicrous PDF
+# <img src="assets/AppIcon.png" width="48" height="48" align="center" alt=""> Ludicrous PDF
 
-A native PDF reader for macOS and Windows 11. Read two documents side by side, link related passages, and fill out forms with embedded JavaScript.
+Ludicrous PDF is a native PDF reader for macOS and Windows 11. Open a map beside a trail guide, link a spell on your character sheet to its rules, or fill out a form that uses JavaScript to calculate totals.
 
-[Download the latest release](https://github.com/3digitdev/ludicrous-pdf/releases/latest) · [Try Tandem Mode](#tandem-mode) · [Explore the sample form](#interactive-forms)
+[Download Ludicrous PDF](https://github.com/3digitdev/ludicrous-pdf/releases/latest) · [Try Tandem Mode](#tandem-mode) · [Try an interactive form](#interactive-forms)
 
-![Ludicrous PDF on macOS displaying the illustrated Silver Lake trail guide with its contents sidebar](docs/screenshots/reader.png)
+![The Silver Lake trail guide open on Mac with the table of contents on the left](docs/screenshots/reader.png)
 
 ## Install
 
-| Platform | Choose from the [latest release](https://github.com/3digitdev/ludicrous-pdf/releases/latest) |
-| --- | --- |
-| macOS 13 or later, Apple Silicon or Intel | Open the universal DMG and drag **Ludicrous PDF** into **Applications**. |
-| Windows 11 x64 preview | Run the Setup EXE to install for your account, or extract the entire Windows ZIP and open **LudicrousPDF.exe**. |
+Download the file for your computer from the [latest release](https://github.com/3digitdev/ludicrous-pdf/releases/latest).
 
-The Mac app is locally signed and may require [first-launch approval](https://support.apple.com/en-us/102445). The Windows preview is unsigned. Both readers check for updates. You choose when to install.
+- **macOS 13 or later** (Apple Silicon or Intel). Open the universal DMG and drag **Ludicrous PDF** into **Applications**. The app is signed locally, so you may need to [approve it the first time you open it](https://support.apple.com/en-us/102445).
+- **Windows 11 x64** (preview). Run the Setup EXE to install it for your account. For a portable copy, extract the entire Windows ZIP and open **LudicrousPDF.exe**. Both Windows downloads are unsigned.
+
+The app checks for updates on both platforms. You choose when to install them.
 
 ## Tandem Mode
 
-Keep a guide open beside a map, or a character sheet beside a rulebook. Each PDF has its own page and zoom. Search both documents at once, or select a phrase in one and choose **Find in Other PDF**.
+Tandem Mode pairs two PDFs. Each keeps its own page and zoom level, so you can follow a route on a map without losing your place in the guide.
 
-![Tandem Mode on macOS showing the Silver Lake guide on the left and the Larch Loop map on the right](docs/screenshots/tandem.png)
+![Tandem Mode with the Silver Lake guide on the left and the Larch Loop map on the right](docs/screenshots/tandem.png)
 
-Try it with [Silver Lake](samples/Silver%20Lake.pdf) and [The Larch Loop](samples/The%20Larch%20Loop.pdf).
+Try linking a passage in [Silver Lake](samples/Silver%20Lake.pdf) to a spot on [The Larch Loop](samples/The%20Larch%20Loop.pdf).
 
-1. Open the guide, start Tandem Mode from the toolbar, and click the empty pane to open the map.
+1. Open **Silver Lake** and click **Start Tandem Mode** in the toolbar. Click the empty pane to open **The Larch Loop**.
 2. Select “east ridge” in the guide and choose **Tandem Link**. Select the destination on the map or link to the whole page.
-3. Reopen either PDF to return to the saved pair. On Mac, choose **Left** or **Right** for the current PDF before clicking **Open Tandem**. The pair remembers your choice.
+3. Open either PDF again to return to the pair. On Mac, choose **Left** or **Right** for the file you opened, then click **Open Tandem**. The app remembers your choice.
 
-Collapse either pane for more room, or move the PDFs into separate windows from the Tandem menu. **Save Workspace As** creates a small `.tandem` file that references the originals. **Export Tandem** creates a portable `.tandempdf` package with both PDFs, edits, notes, and links.
+You can search both PDFs at once or select a phrase in one and choose **Find in Other PDF**. For more room, collapse a pane or move the PDFs into separate windows from the **Tandem** menu. Close one PDF to keep reading the other on its own.
+
+**Save Workspace As** creates a small `.tandem` file that points to the original PDFs. To take the pair to another computer, choose **Export Tandem**. The `.tandempdf` package includes both PDFs, your edits, notes, and links.
 
 ## Interactive forms
 
-Open the [Wayfarer character sheet](samples/wayfarer-character-sheet.pdf) and click **Load mage**. Change a stat to see the sheet recalculate its bonuses. Use **Save Copy** to keep your edits.
+Open the [Wayfarer character sheet](samples/wayfarer-character-sheet.pdf) and click **Load mage**. Change a stat and watch the bonuses update. Choose **Save Copy** to keep your changes.
 
-![Wayfarer demo in the Mac reader with editable character details, calculated abilities, and a shield checkbox](docs/screenshots/forms.png)
+![The Wayfarer character sheet with editable stats, calculated bonuses, and a shield checkbox](docs/screenshots/forms.png)
 
 ## Reading and annotating
 
-- Open multiple PDFs in tabs, navigate the contents tree, and bookmark pages. Enable session restore in Settings to reopen your documents.
-- Combine continuous scrolling with facing pages. Pinch or use Command-scroll or Ctrl-scroll to zoom around the pointer.
-- Drag to select text, double-click a word, or Shift-click to extend the selection. Right-click to highlight, add a note, or search in your browser. **Search in Browser** sends the selected text to Google.
-- Use **Save Copy** to keep highlights and notes in the PDF. Selection covers the active page.
+- Open a new tab with **Cmd+T** on Mac or **Ctrl+T** on Windows. Close the current PDF with **Cmd+W** or **Ctrl+W**, or right-click and choose **Close PDF**.
+- Jump to a chapter from the table of contents or bookmark a page. Turn on session restore in **Settings** to reopen your PDFs next time.
+- Use continuous scrolling with facing pages. Pinch to zoom, or hold **Command** on Mac or **Ctrl** on Windows while scrolling to zoom around the pointer.
+- Drag to select text on the current page. Double-click a word or Shift-click to extend a selection. Right-click to highlight text or add a note, then choose **Save Copy** to save your annotations in the PDF.
+- **Search in Browser** sends the selected text to Google.
 
-Printing and some Acrobat-specific JavaScript APIs are not implemented.
+Ludicrous PDF doesn’t support printing or some Acrobat JavaScript features.
+
+## Performance
+
+| PDF | Time to show the first page | Typical time to jump to another page | Most memory used |
+| --- | ---: | ---: | ---: |
+| Wayfarer character sheet | 97 ms | 19 ms | 130 MB |
+| 642-page rulebook | 206 ms | 63 ms | 169 MB |
+| 1,926-page test file | 143 ms | 66 ms | 178 MB |
+
+The page jump times are the median of repeated jumps. Results vary by computer and PDF.
 
 ## Build
 
-The Swift/AppKit and Win32/Direct2D readers share a C++ PDFium engine with V8. See the [Windows build and packaging guide](docs/WINDOWS.md) and [Mac development notes](docs/DEVELOPMENT.md).
+The Mac app uses Swift and AppKit. The Windows app uses Win32 and Direct2D. Both use the same C++ engine with PDFium and V8. Neither requires Electron or a browser.
 
 ### macOS
 
-Install Apple's Command Line Tools, then run:
+Install Apple’s Command Line Tools, then run these commands from the repository root.
 
 ```sh
 ./dev.sh
 open 'dist/Ludic Preview.app'
 ```
 
-The first build downloads the pinned PDFium and Sparkle dependencies. No Electron or browser runtime is used.
+The first build downloads the pinned versions of PDFium and Sparkle. `./dev.sh` builds **Ludic Preview** for your Mac and reuses unchanged frameworks. Look for the construction fence on the debug app’s icon.
 
-`./dev.sh` builds **Ludic Preview**, an incremental debug app with a construction-fence icon, for this Mac and reuses unchanged frameworks. For optimized performance checks or a universal Apple Silicon/Intel build, use `./scripts/build-macos.sh --release`. Release publishing always builds both architectures.
+Run `./scripts/build-macos.sh --release` for performance tests or a universal build. See the [Mac development notes](docs/DEVELOPMENT.md) for details.
+
+### Windows
+
+Follow the [Windows build and packaging guide](docs/WINDOWS.md).
 
 ## Releases
 
-Use matching versions for both platforms. Follow the [Mac signing instructions](docs/DEVELOPMENT.md) and [Windows packaging checks](docs/WINDOWS.md#build-and-publish-windows-packages). Both downloads belong on the same GitHub release.
+Use the same version number for both apps and publish them together in one GitHub release. The Mac release includes both Apple Silicon and Intel builds. Follow the [Mac signing instructions](docs/DEVELOPMENT.md) and [Windows packaging checks](docs/WINDOWS.md#build-and-publish-windows-packages).
 
-MIT licensed. PDFium, V8, and Sparkle retain their own licenses, included in the app.
+Ludicrous PDF uses the [MIT license](LICENSE). The app includes separate licenses for PDFium, V8, and Sparkle.
