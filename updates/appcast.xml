@@ -1,33 +1,29 @@
-<?xml version="1.0" standalone="yes"?>
-<!-- sparkle-sign-warning:
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
--->
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
         <title>Ludicrous PDF</title>
         <item>
-            <title>0.1.0</title>
-            <pubDate>Tue, 15 Dec 2026 14:08:37 -0600</pubDate>
+            <title>0.2.0</title>
+            <pubDate>Tue, 15 Dec 2026 18:14:58 -0600</pubDate>
             <link>https://github.com/3digitdev/ludicrous-pdf</link>
-            <sparkle:version>1</sparkle:version>
-            <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+            <sparkle:version>2</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown"><![CDATA[# Ludicrous PDF 0.1.0
+            <description sparkle:format="markdown"><![CDATA[# Ludicrous PDF 0.2.0
 
-- Native macOS PDF viewer with PDFium and embedded JavaScript support.
-- Editable forms, calculated fields, outlines, and local bookmarks.
-- Native tabs, drag-and-drop opening, and recent documents.
-- Search with context previews, Match Case, and highlighted results.
-- Appearance, interface fonts, and reading preferences in Settings.
-- Signed in-app updates checked at launch and hourly.
+- Open two PDFs side by side or in separate windows with Tandem. Save pairs, link passages, and use Find in Other PDF to search the companion document for selected text.
+- Select text, add highlights and notes, and save an annotated copy. Undo and redo edits to highlights created during the current session.
+- Combine continuous scrolling with facing pages, pinch to zoom, or zoom with Command-scroll or Control-scroll.
+- Turn pages with the arrow keys, Space, or Shift-Space. Use ⌘← and ⌘→ or ⌘[ and ⌘] to retrace page jumps.
+- Click anywhere in an empty pane to open a PDF.
 
 Requires macOS 13 or later. Apple Silicon and Intel included. This development release is locally signed and not Apple-notarized; first launch may need approval in System Settings. Windows and Linux are not yet supported. Acrobat-specific JavaScript APIs are not all implemented.
 ]]></description>
-            <enclosure url="https://github.com/3digitdev/ludicrous-pdf/releases/download/v0.1.0/Ludicrous.PDF.zip" length="31937335" type="application/octet-stream" sparkle:edSignature="ZwgS7d2NNZHkqFYTOx/qpZNGbBZvcNWaGvwRPLANVb6HvCVSjnRsYb8dtjij1Q3ZwmSUCzvjzOe/PhgzhuuDDw=="/>
+            <enclosure url="https://github.com/3digitdev/ludicrous-pdf/releases/download/v0.2.0/Ludicrous.PDF.zip" length="34098843" type="application/octet-stream" sparkle:edSignature="gzzo6P55JVqy/CAZnuUHZr/oFRerUkvIoe7ZouaOB/65txc4VkGu2RXmCgo8pMPZLEjEmgwckiVh/do7ZjjqCQ=="></enclosure>
         </item>
     </channel>
-</rss>
-<!-- sparkle-signatures:
-edSignature: ivFHAW6b/Zg/FhWOLJoIxyBAO7lj0Gi8yZSYCfJuwy4ELTvMpfT2F11MXNjbpSEzuJZ0E1QtUHmG3DRIrcuhCA==
-length: 1884
+</rss><!-- sparkle-signatures:
+edSignature: TJKyDtVNBP9lPT2FUxRGz2ttjDGDDod8izn4G2EbwF2K4mV8tRE6rPpxeqM8JrkViXechvMmzjQHlLK4I9ijBQ==
+length: 2091
 -->
