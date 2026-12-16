@@ -4,17 +4,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Ludicrous PDF</title>
         <item>
-            <title>0.2.1</title>
-            <pubDate>Wed, 16 Dec 2026 09:41:52 -0600</pubDate>
+            <title>0.2.2</title>
+            <pubDate>Wed, 16 Dec 2026 12:13:57 -0600</pubDate>
             <link>https://github.com/3digitdev/ludicrous-pdf</link>
-            <sparkle:version>3</sparkle:version>
-            <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
+            <sparkle:version>4</sparkle:version>
+            <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown"><![CDATA[# Ludicrous PDF 0.2.1
+            <description sparkle:format="markdown"><![CDATA[# Ludicrous PDF 0.2.2
 
-- See the text you select in PDF form fields. Use Cmd+A on Mac or Ctrl+A on Windows to select a field’s contents, then type to replace them or press Backspace to clear them.
-- On Mac, use Shift+Arrow to extend a selection and Cmd+Shift+Left or Right to select to the beginning or end of the line. Typing immediately after clicking a field no longer turns the page.
-- When reopening a Tandem pair on Mac, choose which side the current PDF goes on. The pair remembers the arrangement in both split view and separate windows.
+- Press Cmd+W on Mac or Ctrl+W on Windows, or right-click a PDF and choose **Close PDF**. Closing the last PDF leaves an empty reader ready for another file.
+- Close either side of a Tandem pair to keep the other PDF open in single mode, on the same page. This works in split view and separate windows.
+- On Mac, Cmd+T opens and selects a new tab in the current window, including restored Tandem windows.
+- On Windows, Ctrl+W also closes a new tab or a tab that’s still loading.
 
 **Windows 11 x64 preview:** Choose the Setup EXE for a per-user install or extract the entire Windows ZIP for portable use. Both are unsigned.
 
@@ -22,10 +23,10 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 
 Some Acrobat-specific JavaScript APIs are not implemented.
 ]]></description>
-            <enclosure url="https://github.com/3digitdev/ludicrous-pdf/releases/download/v0.2.1/Ludicrous.PDF.zip" length="34158751" type="application/octet-stream" sparkle:edSignature="HvV624ke0GhaU2ciNvnLXcjtuy/B25wHz4nZ/5aLdq3Rs6cBNrlsEQI048wbE5jcq1A9pf2wwxT7rMbfpvMFDA=="></enclosure>
+            <enclosure url="https://github.com/3digitdev/ludicrous-pdf/releases/download/v0.2.2/Ludicrous.PDF.zip" length="34174605" type="application/octet-stream" sparkle:edSignature="5VDO7GVK7N2YwMn8SV9tLic6qyOPz0zBpblOBpEdZCvVFlnddUTavjlQIQb4dZujJVunThQf+Bhu/CV4hn27Aw=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: LYbYBLBdAQF2uQ/pJtiYMZ0a97C8C9yuv0hIg2SlDUSzRVwOCz1K0xxv60M/N26ExC3pENmrGdzWHlbCliPlAA==
-length: 2130
+edSignature: /fgrYBsp4wWLQy8YSmTcN/gYSR/IBcEhu/Eovw+1/1zHk8zQkryQ7F0seruUPJKqT848ERNpOqsQ74ys0Ib8Dg==
+length: 2086
 -->

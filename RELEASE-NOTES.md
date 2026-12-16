@@ -1,8 +1,9 @@
-# Ludicrous PDF 0.2.1
+# Ludicrous PDF 0.2.2
 
-- See the text you select in PDF form fields. Use Cmd+A on Mac or Ctrl+A on Windows to select a field’s contents, then type to replace them or press Backspace to clear them.
-- On Mac, use Shift+Arrow to extend a selection and Cmd+Shift+Left or Right to select to the beginning or end of the line. Typing immediately after clicking a field no longer turns the page.
-- When reopening a Tandem pair on Mac, choose which side the current PDF goes on. The pair remembers the arrangement in both split view and separate windows.
+- Press Cmd+W on Mac or Ctrl+W on Windows, or right-click a PDF and choose **Close PDF**. Closing the last PDF leaves an empty reader ready for another file.
+- Close either side of a Tandem pair to keep the other PDF open in single mode, on the same page. This works in split view and separate windows.
+- On Mac, Cmd+T opens and selects a new tab in the current window, including restored Tandem windows.
+- On Windows, Ctrl+W also closes a new tab or a tab that’s still loading.
 
 **Windows 11 x64 preview:** Choose the Setup EXE for a per-user install or extract the entire Windows ZIP for portable use. Both are unsigned.
 

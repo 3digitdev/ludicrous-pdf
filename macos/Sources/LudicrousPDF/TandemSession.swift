@@ -551,7 +551,22 @@ final class TandemSession {
     if pendingLink != nil { pendingLink = nil; updateHeaders(); return true }
     return false
   }
+  private var closingPDF = false
+  func closePDF(_ reader: ReaderWindow) {
+    guard !closingPDF, !closing, !changingLayout else { return }
+    guard !exporting else { reader.showError("Wait for the Tandem export to finish before closing."); return }
+    closingPDF = true
+    reader.confirmCanLeave(cancelled: { [weak self] in self?.closingPDF = false }) { [weak self] in
+      self?.saveNow { [weak self] ok in
+        guard let self else { return }
+        closingPDF = false
+        guard ok, reader.tandem === self, !exporting else { return }
+        detach(closing: reader)
+      }
+    }
+  }
   func closeWorkspace() {
+    guard !closingPDF else { return }
     guard !exporting else { activeReader.showError("Wait for the Tandem export to finish before closing."); return }
     guard !closing else { return }
     readers[0].confirmCanLeave { [weak self] in
@@ -567,17 +582,32 @@ final class TandemSession {
   }
   func readerClosed(_ reader: ReaderWindow) { if !closing { closeWorkspace() } }
   func openIndependently() {
-    guard !exporting else { return }
-    saveNow(); changingLayout = true; saveWork?.cancel()
+    guard !exporting, !closingPDF else { return }
+    saveNow()
+    detach(closing: nil)
+  }
+  private func detach(closing target: ReaderWindow?) {
+    changingLayout = true; saveWork?.cancel()
     for reader in readers { reader.tandemReady = nil; reader.restoreContent(); reader.embeddedHost = nil; reader.configureTandem(nil) }
     root?.removeFromSuperview(); root = nil; panes = []
-    let keep = readers.first(where: { $0.info != nil || $0.isOpening }) ?? readers[0]
-    for reader in readers {
+    let keep = target.map { readers[1 - index(of: $0)] }
+      ?? readers.first(where: { $0.info != nil || $0.isOpening }) ?? readers[0]
+    if target === readers[0], workspace.layout == .split,
+       let host = target?.window, let survivor = keep.window {
+      host.addTabbedWindow(survivor, ordered: .above)
+    }
+    for reader in readers where reader !== target {
       if reader !== keep && reader.info == nil && !reader.isOpening { reader.closeWithoutPrompt(); continue }
       reader.window?.minSize = CGSize(width: 840, height: 580)
       reader.window?.makeKeyAndOrderFront(nil)
       reader.setPresentationVisible(true)
       if reader.info != nil { reader.resumeAfterLayout() }
+    }
+    if let target {
+      keep.window?.isDocumentEdited = keep.isDirty
+      keep.setPageControls(from: keep)
+      keep.window?.makeFirstResponder(keep.canvas)
+      target.closeWithoutPrompt()
     }
     changingLayout = false; inspector?.close(); onEnd?()
   }

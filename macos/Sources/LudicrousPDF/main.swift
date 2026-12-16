@@ -48,6 +48,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     reader.onDroppedURLs = { [weak self, weak reader] urls in
       self?.openURLs(urls, relativeTo: reader, newTabs: true)
     }
+    reader.onClosePDF = { [weak self] closing in
+      guard let self else { return }
+      if !readers.contains(where: { $0 !== closing && !$0.isClosing }) {
+        let empty = makeReader()
+        if let host = closing.window, let window = empty.window {
+          host.addTabbedWindow(window, ordered: .above)
+        }
+        empty.showWindow(nil)
+      }
+      closing.closeWithoutPrompt()
+    }
     reader.onWillClose = { [weak self] closing in
       guard let self, savesSession else { return }
       // Closing the final window can precede applicationShouldTerminate.
@@ -330,7 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     add(app, "Quit \(AppIdentity.name)", #selector(NSApplication.terminate(_:)), "q")
     let file = menu("File")
     command(file, "Open…", #selector(ReaderWindow.openDocument(_:)), "o")
-    add(file, "New Tab", #selector(newTab(_:)), "t", target: self)
+    add(file, "New Tab", #selector(newWindowForTab(_:)), "t", target: self)
     let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
     recentMenu.delegate = self
     recentMenu.autoenablesItems = false
@@ -339,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     updateRecentMenu()
     command(file, "Save Copy…", #selector(ReaderWindow.saveDocument(_:)), "s")
     file.addItem(.separator())
-    add(file, "Close Tab", #selector(NSWindow.performClose(_:)), "w")
+    add(file, "Close PDF", #selector(closePDF(_:)), "w", target: self)
     let edit = menu("Edit")
     add(edit, "Undo", #selector(PageCanvas.undo(_:)), "z")
     add(edit, "Redo", #selector(PageCanvas.redo(_:)), "z", [.command, .shift])
@@ -418,6 +429,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     NSApp.windowsMenu = window
     NSApp.mainMenu = bar
   }
+  @objc private func closePDF(_ sender: Any?) {
+    guard let window = NSApp.keyWindow else { return }
+    if let reader = window.windowController as? ReaderWindow {
+      (reader.tandem?.activeReader ?? reader).closePDF()
+    } else {
+      window.performClose(sender)
+    }
+  }
   @objc private func readerCommand(_ sender: NSMenuItem) {
     guard let command = sender.representedObject as? String, let reader = activeReader else {
       return
@@ -426,6 +445,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     if let action = item.action {
+      if action == #selector(closePDF(_:)) {
+        guard let window = NSApp.keyWindow else { return false }
+        if let reader = window.windowController as? ReaderWindow {
+          item.title = "Close PDF"
+          return (reader.tandem?.activeReader ?? reader).canClosePDF
+        }
+        item.title = "Close Window"
+        return window.styleMask.contains(.closable)
+      }
       if action == #selector(pairTandem) { return activeReader?.tandem == nil && activeReader?.isOpening != true }
       let tandemActions: [Selector] = [#selector(tandemSplit), #selector(tandemWindows),
         #selector(tandemSwitch), #selector(tandemLink), #selector(tandemLinkPage), #selector(tandemConnect),
@@ -460,12 +488,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     NSApp.orderFrontStandardAboutPanel(options: options)
   }
   @objc private func settingsChanged() { AppSettings.shared.applyAppearance() }
-  @objc private func newTab(_ sender: Any?) {
-    let anchor = activeReader
+  @objc func newWindowForTab(_ sender: Any?) {
+    let host = activeReader?.presentationWindow
     let reader = makeReader()
-    anchor?.presentationWindow?.addTabbedWindow(reader.window!, ordered: .above)
+    guard let window = reader.window else { return }
+    // Restored Tandem windows opt out of automatic grouping during launch.
+    if host?.tabbingMode == .disallowed { host?.tabbingMode = .preferred }
+    host?.addTabbedWindow(window, ordered: .above)
     reader.showWindow(nil)
-    reader.window?.makeKeyAndOrderFront(nil)
+    window.tabGroup?.selectedWindow = window
+    window.makeKeyAndOrderFront(nil)
   }
   func menuNeedsUpdate(_ menu: NSMenu) { if menu === recentMenu { updateRecentMenu() } }
   private func updateRecentMenu() {
@@ -509,6 +541,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
     return args[i + 1]
   }
+  private func checkPDFClose(_ session: TandemSession, side: Int) {
+    let target = session.readers[side], survivor = session.readers[1 - side]
+    let page = survivor.currentPage
+    func close(_ reader: ReaderWindow, keyboard: Bool, then: @escaping () -> Void) {
+      let previous = reader.onClosed
+      reader.onClosed = { closed in
+        previous?(closed)
+        closed.onClosed = nil
+        DispatchQueue.main.async(execute: then)
+      }
+      let window = reader.presentationWindow!
+      window.makeKeyAndOrderFront(nil)
+      if keyboard {
+        reader.tandem?.activate(reader)
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)!
+        precondition(NSApp.mainMenu!.performKeyEquivalent(with: event))
+      } else {
+        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        let menu = reader.canvas.menu(for: event)!
+        let index = menu.indexOfItem(withTitle: "Close PDF")
+        precondition(index >= 0)
+        menu.performActionForItem(at: index)
+      }
+    }
+    close(target, keyboard: side == 0) { [self] in
+      precondition(tandemSessions.isEmpty && survivor.tandem == nil && !survivor.canvas.hasPartner)
+      precondition(survivor.currentPage == page && survivor.window?.isVisible == true && activeReader === survivor)
+      print("PASS closing one Tandem PDF keeps its partner active in single mode")
+      close(survivor, keyboard: side != 0) { [self] in
+        precondition(readers.count == 1 && readers[0].info == nil && readers[0].window?.isVisible == true)
+        print("PASS closing the last PDF leaves an empty reader")
+        NSApp.terminate(nil)
+      }
+    }
+  }
   private func runStartupActions() {
     let args = CommandLine.arguments
     if args.contains("--editing-smoke") {
@@ -535,7 +606,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         guard let self else { return }
         let ready = { [weak self] in
           guard let self else { return }
-          if args.contains("--tandem-smoke") || args.contains("--tandem-performance") {
+          if let side = argument("--close-pdf-smoke").flatMap(Int.init) {
+            if args.contains("--separate-windows") {
+              session.onFramesReady = { [weak self, weak session] in
+                if let session { self?.checkPDFClose(session, side: side) }
+              }
+              session.applyLayout(.windows)
+            } else { checkPDFClose(session, side: side) }
+          } else if args.contains("--tandem-smoke") || args.contains("--tandem-performance") {
             let output = URL(fileURLWithPath: argument("--snapshot") ?? "/tmp/tandem-smoke.png")
             let smoke = TandemSmoke(session: session, full: args.contains("--tandem-smoke"), output: output) { [weak self] metrics in
               var metrics = metrics
@@ -616,6 +694,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
   }
   private func capture(_ reader: ReaderWindow) {
     guard let output = argument("--snapshot") else { return }
+    if CommandLine.arguments.contains("--new-tab-smoke"), let host = reader.window {
+      if let session = reader.tandem {
+        host.tabbingMode = .disallowed
+        session.activate(session.readers[1])
+      }
+      let original = reader.info?.url
+      let count = readers.count
+      for offset in 1...2 {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: NSApp.keyWindow!.windowNumber,
+          context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!
+        NSApp.sendEvent(event)
+        precondition(readers.count == count + offset && readers.last?.info == nil)
+        let tab = readers.last!.window!
+        precondition(host.tabGroup != nil && tab.tabGroup === host.tabGroup)
+        precondition(host.tabGroup?.selectedWindow === tab && NSApp.keyWindow === tab)
+      }
+      precondition(reader.info?.url == original)
+      print("PASS Cmd+T opens and selects new empty tabs in the current window")
+      NSApp.terminate(nil)
+      return
+    }
     if CommandLine.arguments.contains("--navigation-smoke"), let window = reader.window {
       precondition((reader.info?.pages ?? 0) >= 10)
       reader.setPageMode(continuous: false, facing: false)

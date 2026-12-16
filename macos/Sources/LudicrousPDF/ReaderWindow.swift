@@ -128,6 +128,8 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   var onOpenURLs: (([URL]) -> Void)?
   var onDroppedURLs: (([URL]) -> Void)?
   var onClosed: ((ReaderWindow) -> Void)?
+  var onClosePDF: ((ReaderWindow) -> Void)?
+  private var checkingClose = false
   var onWillClose: ((ReaderWindow) -> Void)?
   var launchPosition: TandemPosition?
   var contentsVisible: Bool { !sidebar.isHidden }
@@ -564,6 +566,7 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       onPassageChanged?(passage)
     }
     canvas.onActivate = { [weak self] in if let self { tandem?.activate(self) } }
+    canvas.canClosePDF = { [weak self] in self?.canClosePDF == true }
     canvas.onAction = { [weak self] in self?.passageAction($0) }
     engine.onEditingState = { [weak self] state in
       self?.canvas.editingState = state
@@ -1669,8 +1672,23 @@ final class ReaderWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       }
     }
   }
+  var canClosePDF: Bool {
+    info != nil && !isOpening && !isClosing && !checkingClose && presentationWindow?.attachedSheet == nil
+  }
+  func closePDF() {
+    guard canClosePDF else { return }
+    if let tandem { tandem.closePDF(self); return }
+    checkingClose = true
+    confirmCanLeave(cancelled: { [weak self] in self?.checkingClose = false }) { [weak self] in
+      guard let self else { return }
+      checkingClose = false
+      guard !isClosing, tandem == nil else { return }
+      onClosePDF?(self)
+    }
+  }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if suppressClose { return true }
+    if checkingClose { return false }
     if let tandem { tandem.closeWorkspace(); return false }
     confirmCanLeave { [weak self] in
       self?.suppressClose = true
@@ -1994,6 +2012,7 @@ extension ReaderWindow {
   @objc func editSelectedAnnotation(_ sender: Any? = nil) { passageAction("editAnnotation") }
   @objc func deleteSelectedAnnotation(_ sender: Any? = nil) { passageAction("deleteAnnotation") }
   func passageAction(_ action: String) {
+    if action == "closePDF" { closePDF(); return }
     if action == "searchBrowser" { searchInBrowser(); return }
     if action == "copyPage" { engine.copyPageText(); return }
     if ["editAnnotation", "deleteAnnotation", "copyAnnotationNote"].contains(action), let annotation = canvas.selectedAnnotation {
