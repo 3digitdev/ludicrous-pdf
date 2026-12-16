@@ -1,57 +1,54 @@
 # Ludicrous PDF
 
-A fast, open-source PDF viewer for macOS and Windows 11. The native Swift/AppKit and Win32/Direct2D readers share a PDFium engine with embedded JavaScript and fillable forms.
+A native PDF reader for macOS and Windows 11. Read two documents side by side, link related passages, and fill out forms with embedded JavaScript.
+
+[Download the latest release](https://github.com/3digitdev/ludicrous-pdf/releases/latest) · [Try Tandem Mode](#tandem-mode) · [Explore the sample form](#interactive-forms)
+
+![Ludicrous PDF on macOS displaying the illustrated Silver Lake trail guide with its contents sidebar](docs/screenshots/reader.png)
 
 ## Install
 
-[Download the latest Mac release](https://github.com/3digitdev/ludicrous-pdf/releases/latest), open the DMG, and drag **Ludicrous PDF** into **Applications**.
+| Platform | Choose from the [latest release](https://github.com/3digitdev/ludicrous-pdf/releases/latest) |
+| --- | --- |
+| macOS 13 or later, Apple Silicon or Intel | Open the universal DMG and drag **Ludicrous PDF** into **Applications**. |
+| Windows 11 x64 preview | Run the Setup EXE to install for your account, or extract the entire Windows ZIP and open **LudicrousPDF.exe**. |
 
-Requires macOS 13 or later. Apple Silicon and Intel are included. This early release is locally signed, not Apple-notarized; macOS may require [first-launch approval](https://support.apple.com/en-us/102445).
+The Mac app is locally signed and may require [first-launch approval](https://support.apple.com/en-us/102445). The Windows preview is unsigned. Both readers check for updates. You choose when to install.
 
-For the [Windows 11 x64 preview](docs/WINDOWS.md), choose the Setup EXE or Windows ZIP from the [same release](https://github.com/3digitdev/ludicrous-pdf/releases/latest). Setup installs for the current user. For the portable version, extract the whole ZIP and open LudicrousPDF.exe. Windows builds are unsigned.
+## Tandem Mode
 
-## Features
+Keep a guide open beside a map, or a character sheet beside a rulebook. Each PDF has its own page and zoom. Search both documents at once, or select a phrase in one and choose **Find in Other PDF**.
 
-- Forms, JavaScript calculations, and saving edited copies.
-- Document tabs, drag-and-drop opening, and recent files.
-- Contents tree and local bookmarks with rename support.
-- Search with context previews and Match Case.
-- Tandem PDFs: saved pairs, side-by-side reading, collapsible panes, and separate windows.
-- Text selection, highlights, notes, and links between passages in paired PDFs.
-- Zoom, page fitting, and rotation.
-- Independent Single/Continuous and Facing Pages controls, plus ⌘/Ctrl-scroll and trackpad pinch zoom.
-- Light/dark appearance and interface font settings (**⌘,**).
-- Update checks at launch and hourly. Installation is your choice.
+![Tandem Mode on macOS showing the Silver Lake guide on the left and the Larch Loop map on the right](docs/screenshots/tandem.png)
 
-Try the [interactive character sheet](samples/wayfarer-character-sheet.pdf) for autofill, calculations, and collapsible sections.
+Try it with [Silver Lake](samples/Silver%20Lake.pdf) and [The Larch Loop](samples/The%20Larch%20Loop.pdf).
 
-Page flow and Facing Pages are separate controls in **View** and the floating zoom panel. Continuous scrolling renders nearby pages only. Hold **⌘** or **Ctrl** while scrolling to zoom, or pinch on a Mac trackpad; zoom stays anchored to the pointer.
+1. Open the guide, start Tandem Mode from the toolbar, and click the empty pane to open the map.
+2. Select “east ridge” in the guide and choose **Tandem Link**. Select the destination on the map or link to the whole page.
+3. Reopen either PDF to return to the saved pair. On Mac, choose **Left** or **Right** for the current PDF before clicking **Open Tandem**. The pair remembers your choice.
 
-Some Acrobat-specific JavaScript APIs and printing are not implemented.
+Collapse either pane for more room, or move the PDFs into separate windows from the Tandem menu. **Save Workspace As** creates a small `.tandem` file that references the originals. **Export Tandem** creates a portable `.tandempdf` package with both PDFs, edits, notes, and links.
 
-## Text and highlights
+## Interactive forms
 
-Drag to select text, double-click a word, or Shift-click to extend the selection. Use **Annotate → Highlight Selection** (**⇧⌘H**) or right-click **Highlight**. Highlights use pastel orange and save into the PDF with **Save Copy**. Click or right-click a highlight to edit its note or remove it.
+Open the [Wayfarer character sheet](samples/wayfarer-character-sheet.pdf) and click **Load mage**. Change a stat to see the sheet recalculate its bonuses. Use **Save Copy** to keep your edits.
 
-Edit and right-click menus include Copy, Cut, Paste, Delete, Select All, Deselect, Undo/Redo, Copy Page Text, and Search Selection. Cut/Paste/Delete edit form text; Copy and highlighting also work on printed page text. Regular textboxes use the standard Mac editing commands. The app checks the focused field and document permissions before enabling actions.
+![Wayfarer demo in the Mac reader with editable character details, calculated abilities, and a shield checkbox](docs/screenshots/forms.png)
 
-**Search in Browser** in Edit or the right-click menu searches selected words or form text with Google in your default browser.
+## Reading and annotating
 
-New highlights, their note edits, and deletion can be undone during the current session. Selection covers the active page; multi-page selection is still a follow-up.
+- Open multiple PDFs in tabs, navigate the contents tree, and bookmark pages. Enable session restore in Settings to reopen your documents.
+- Combine continuous scrolling with facing pages. Pinch or use Command-scroll or Ctrl-scroll to zoom around the pointer.
+- Drag to select text, double-click a word, or Shift-click to extend the selection. Right-click to highlight, add a note, or search in your browser. **Search in Browser** sends the selected text to Google.
+- Use **Save Copy** to keep highlights and notes in the PDF. Selection covers the active page.
 
-## Tandem PDFs
-
-Click **Start Tandem Mode** to maximize the window and split it into two panes. Click anywhere in either empty pane to choose a PDF. If a PDF is already open, it stays on the left. The pair saves once both PDFs are open. You can also open a saved Tandem file directly. The pair opens side by side in a maximized window. Use the button beside either pane’s title to collapse it or restore both panes. **⌘J** changes focus. The Tandem menu also offers separate windows.
-
-Select text and click **Tandem Link**. In the outlined pane, click **Link to This Page** or select text and click **Link to Selected Text**. Press Escape to cancel. Click linked text to jump or delete the link. Command-click the text to jump immediately. **⌥⌘[** returns to the previous passage.
-
-Drag the floating link button to move it. Click it to list the current page’s links and hover over a row to highlight its text. Right-click a selection to search either PDF or both.
-
-Pairs and their links save locally. Opening either PDF offers to open its partner. Choose **Left** or **Right** for the PDF you opened, then click **Open Tandem**. The pair remembers your choice. **Open PDFs Independently** separates them. **Save Workspace As…** saves a `.tandem` relationship file referencing the PDFs. **Export Tandem…** creates a portable `.tandempdf` package containing both PDFs, current form edits, notes, and links. The PDFs remain usable on their own. Use **Save Copy** to save PDF highlights and notes outside the package; cross-document links live in the Tandem workspace.
-
-Performance and resource limits, test commands, and current gaps are documented in the [development notes](docs/DEVELOPMENT.md#tandem-validation).
+Printing and some Acrobat-specific JavaScript APIs are not implemented.
 
 ## Build
+
+The Swift/AppKit and Win32/Direct2D readers share a C++ PDFium engine with V8. See the [Windows build and packaging guide](docs/WINDOWS.md) and [Mac development notes](docs/DEVELOPMENT.md).
+
+### macOS
 
 Install Apple's Command Line Tools, then run:
 
@@ -64,14 +61,8 @@ The first build downloads the pinned PDFium and Sparkle dependencies. No Electro
 
 `./dev.sh` builds **Ludic Preview**, an incremental debug app with a construction-fence icon, for this Mac and reuses unchanged frameworks. For optimized performance checks or a universal Apple Silicon/Intel build, use `./scripts/build-macos.sh --release`. Release publishing always builds both architectures.
 
-## Publish a release
+## Releases
 
-After committing changes and editing `RELEASE-NOTES.md`:
-
-```sh
-./publish.sh 0.1.1
-```
-
-This verifies the app, builds a universal DMG and update ZIP, signs the update with your Keychain key, and publishes the release and update feed. See [development notes](docs/DEVELOPMENT.md) for setup, tests, and current limits.
+Use matching versions for both platforms. Follow the [Mac signing instructions](docs/DEVELOPMENT.md) and [Windows packaging checks](docs/WINDOWS.md#build-and-publish-windows-packages). Both downloads belong on the same GitHub release.
 
 MIT licensed. PDFium, V8, and Sparkle retain their own licenses, included in the app.

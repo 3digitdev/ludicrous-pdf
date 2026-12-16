@@ -99,7 +99,7 @@ Sparkle 2.10.1 checks on launch and hourly when enabled. It manages sleep/wake s
 
 The dedicated Sparkle private key is stored in the login Keychain under `ludicrous-pdf-updates`, not in the repo or app. The public key is in macos/Info.plist. To release from a different Mac, transfer the existing Sparkle key securely using Sparkle's documented Keychain export/import commands. Generating a different key will fail the local release preflight and cannot update existing installations. The local build downloads Sparkle tools under tmp/swift-build/artifacts/sparkle/Sparkle/bin.
 
-Releases are currently ad-hoc signed. Developer ID signing and Apple notarization are required to remove first-launch approval. No Apple signing identity was available during setup. Windows/Linux UI and packaging remain future platform work; the C++ PDFium core is shared, but current downloads are macOS only.
+Releases are currently ad-hoc signed. Developer ID signing and Apple notarization are required to remove first-launch approval. No Apple signing identity was available during setup. The [Windows 11 x64 preview](WINDOWS.md) ships alongside the Mac downloads and shares the C++ PDFium core.
 
 ## Tandem validation
 

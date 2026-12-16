@@ -7,7 +7,7 @@ Start from the same repository as the Mac app. The baseline is macOS 0.2.0. The 
 Use Windows 11 x64 and a native Windows terminal. Install Git, Visual Studio 2022 or Build Tools with **Desktop development with C++**, MSVC x64, Windows SDK, CMake 3.24+ on PATH and x64 Python 3.13. The full Visual Studio IDE is optional. Use a short local checkout path initially.
 
 ```powershell
-git clone --branch windows/bootstrap https://github.com/3digitdev/ludicrous-pdf.git
+git clone https://github.com/3digitdev/ludicrous-pdf.git
 cd ludicrous-pdf
 python windows/check.py
 ```
